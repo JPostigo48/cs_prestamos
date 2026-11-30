@@ -28,7 +28,18 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
-    await this.client.connect();
+    try {
+      await this.client.connect();
+    } catch {
+      // Never expose the driver message, SQL or URL on a failed connection.
+      throw new Error('SCHEMA_PREFLIGHT_CONNECTION_UNAVAILABLE');
+    }
+    await this.assertSchemaReady();
+  }
+
+  /** Reusable startup gate for future background workers. */
+  async assertSchemaReady(): Promise<void> {
+    await this.schemaCapabilities.preflight();
   }
 
   async onModuleDestroy(): Promise<void> {

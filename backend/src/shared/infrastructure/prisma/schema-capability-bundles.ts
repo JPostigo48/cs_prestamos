@@ -22,7 +22,15 @@ export const SCHEMA_COLUMNS = {
     categoriaId: uuid(true),
     origen: column('text', true),
     prestamoId: uuid(true),
+    reservaId: uuid(true),
     termsVersionId: uuid(true),
+  },
+  configuracion_reservas: {
+    id: column('integer'),
+    pickupWaitMinutes: column('integer'),
+    updatedAt: column('timestamp with time zone'),
+    version: column('integer'),
+    weeklySchedule: column('jsonb', true),
   },
   ajustes_incumplimiento: {
     actor: json(),
@@ -86,6 +94,9 @@ export const SCHEMA_ENUMS = [
 ] as const;
 
 export const SCHEMA_CHECKS = [
+  { table: 'configuracion_reservas', key: 'settingsRevision', expression: 'version >= 1' },
+  { table: 'configuracion_reservas', key: 'settingsSingleton', expression: 'id = 1' },
+  { table: 'configuracion_reservas', key: 'settingsWait', expression: '"pickupWaitMinutes" BETWEEN 1 AND 240' },
   {
     table: 'ajustes_incumplimiento', key: 'adjustmentEffect',
     expression: `(efecto = 'SET_ZERO' AND "nominalObjetivo" IS NULL AND "incrementoNominal" IS NULL AND "duracionTotalDias" IS NULL AND "incrementoDias" IS NULL AND "saldoPosterior" = 0) OR (efecto = 'DISCOUNT' AND "nominalObjetivo" BETWEEN 0 AND 100 AND "incrementoNominal" BETWEEN 0 AND "nominalObjetivo" AND "duracionTotalDias" > 0 AND "incrementoDias" BETWEEN 0 AND "duracionTotalDias")`,
@@ -101,6 +112,14 @@ export const SCHEMA_CHECKS = [
 ] as const;
 
 export const SCHEMA_UNIQUES = [
+  {
+    table: 'configuracion_reservas', name: 'configuracion_reservas_pkey',
+    columns: ['id'], kind: 'p',
+  },
+  {
+    table: 'incumplimientos', name: 'incumplimientos_reservaId_key',
+    columns: ['reservaId'], kind: 'u',
+  },
   {
     table: 'ajustes_incumplimiento',
     name: 'ajustes_incumplimiento_pkey',
@@ -140,6 +159,7 @@ export const SCHEMA_UNIQUES = [
 ] as const;
 
 export const SCHEMA_FOREIGN_KEYS = [
+  { table: 'incumplimientos', column: 'reservaId', target: 'reservas' },
   {
     table: 'ajustes_incumplimiento',
     column: 'incumplimientoId',
@@ -190,15 +210,18 @@ const loanEpisodes = [
   ...tableCapabilities('incumplimientos'),
   ...tableCapabilities('ajustes_incumplimiento'),
 ];
+const reservationSettings = tableCapabilities('configuracion_reservas');
 
 export const SCHEMA_CAPABILITY_BUNDLES = Object.freeze({
   copyPhysicalState: Object.freeze(copyPhysicalState),
   loanClosure: Object.freeze(loanClosure),
   loanEpisodes: Object.freeze(loanEpisodes),
+  reservationSettings: Object.freeze(reservationSettings),
   loanPolicyEpisodes: Object.freeze([
     ...copyPhysicalState,
     ...loanClosure,
     ...loanEpisodes,
+    ...reservationSettings,
   ]),
 });
 export type SchemaCapabilityBundle = keyof typeof SCHEMA_CAPABILITY_BUNDLES;

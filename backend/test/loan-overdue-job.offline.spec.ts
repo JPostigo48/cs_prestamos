@@ -40,7 +40,7 @@ describe('automatización de mora local y acotada, sin DB', () => {
 
   it('ejecuta al iniciar y cada 60s; destruir detiene el temporizador', async () => {
     const { service, synchronizer } = job();
-    service.onModuleInit();
+    service.onApplicationBootstrap();
     await vi.advanceTimersByTimeAsync(0);
     expect(synchronizer.candidates).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(59_999);

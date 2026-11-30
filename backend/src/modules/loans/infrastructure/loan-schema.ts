@@ -71,10 +71,7 @@ export async function loanSchemaTransaction<T>(
 ): Promise<T> {
   await assertLoanSchema(prisma, bundles, operation);
   try {
-    return await prisma.client.transaction(async (tx) => {
-      await assertLoanSchema(prisma, bundles, operation, tx);
-      return work(tx);
-    });
+    return await prisma.client.transaction(work);
   } catch (error) {
     return prisma.schemaCapabilities.rethrowAfterRollback(error, bundles, operation);
   }

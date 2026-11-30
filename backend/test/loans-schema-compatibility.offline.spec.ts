@@ -243,17 +243,17 @@ describe('loans/rules physical schema compatibility offline', () => {
     expect(await f.sanctions.findDetail('sanction')).toMatchObject({ id: 'sanction', current: null });
     expect(f.calls.some(c => c.from.name === 'ajustes_incumplimiento')).toBe(true);
     schema.columns = schema.columns.filter(c => c.table !== 'ajustes_incumplimiento' || c.name !== 'descuentoEfectivo');
-    f.provider.invalidate(); f.calls.length = 0;
-    await unavailable(f.sanctions.findDetail('sanction'));
-    expect(f.calls).toHaveLength(0);
+    f.calls.length = 0;
+    await expect(f.sanctions.findDetail('sanction')).rejects.toHaveProperty('code', '42703');
+    expect(f.calls.some(c => c.from.name === 'ajustes_incumplimiento')).toBe(true);
   });
 
-  it('cached closure schema is invalidated after SQLSTATE and read restarts outside a transaction', async () => {
+  it('cached closure schema never retries an SQLSTATE read', async () => {
     const f = fixture(); await f.provider.snapshot();
     // Keep legacy loan estado readable; only the closure disappears.
     const old = oldSchema(); old.columns = completeLoanSchema().columns.filter(c => c.table === 'prestamos');
     f.onRead(() => f.setSchema(old));
-    expect(await f.loans.findById('loan')).toMatchObject({ closureHistory: 'UNAVAILABLE' });
+    await expect(f.loans.findById('loan')).rejects.toMatchObject({ code: '42P01' });
     expect(f.client.transaction).not.toHaveBeenCalled();
   });
 
@@ -293,42 +293,44 @@ describe('loans/rules physical schema compatibility offline', () => {
     expect(f.client.transaction).not.toHaveBeenCalled();
   });
 
-  it('revalidates inside tx before even a neutral locking update', async () => {
+  it('does not inspect schema inside a transaction', async () => {
     const f = fixture();
     f.onTransaction(() => f.setSchema(oldSchema()));
-    await unavailable(f.reservations.cancel({ reservationId: 'reservation' } as never));
-    expect(f.rollbacks()).toBe(1);
-    expect(f.writes).toHaveLength(0);
+    await f.provider.preflight();
+    await loanSchemaTransaction(f.prisma, SANCTION_OPERATION_SCHEMA, 'test.write', async () => 'done');
+    expect(f.rollbacks()).toBe(0);
+    expect(f.query.mock.calls.filter(([plan]) => JSON.stringify(plan).includes('pg_catalog.pg_class'))).toHaveLength(1);
   });
 
-  it.each(episodeChecks().map(check => check.name))('revalidates altered CHECK %s inside tx with zero writes', async name => {
+  it.each(episodeChecks().map(check => check.name))('pins validated CHECK %s across a transaction', async name => {
     const f = fixture();
     const changed = completeLoanSchema();
     changed.constraints.find(c => c.name === name)!.expression += ' OR TRUE';
     f.onTransaction(() => f.setSchema(changed));
-    await unavailable(f.reservations.cancel({ reservationId: 'reservation' } as never));
-    expect(f.rollbacks()).toBe(1);
-    expect(f.writes).toHaveLength(0);
+    await f.provider.preflight();
+    await loanSchemaTransaction(f.prisma, SANCTION_OPERATION_SCHEMA, 'test.write', async () => 'done');
+    expect(f.rollbacks()).toBe(0);
+    expect(f.query.mock.calls.filter(([plan]) => JSON.stringify(plan).includes('pg_catalog.pg_class'))).toHaveLength(1);
   });
 
-  it('closure idempotency read races also return 503 before any write', async () => {
+  it('closure idempotency read races propagate SQL failures before any write', async () => {
     const f = fixture(); await f.provider.snapshot();
     f.onRead(() => f.setSchema(oldSchema()));
-    await unavailable(f.loans.closeLoan({
+    await expect(f.loans.closeLoan({
       loanId: 'loan', requestId: 'request', kind: 'PERDIDA', confirmed: true,
       description: 'loss', evidenceIds: [], actor: { userId: 'user', accountId: 'account' },
-    } as never));
+    } as never)).rejects.toMatchObject({ code: '42P01' });
     expect(f.client.transaction).not.toHaveBeenCalled();
     expect(f.writes).toHaveLength(0);
   });
 
   it('write SQLSTATE rolls back once, never falls back or retries writes', async () => {
     const f = fixture();
-    await unavailable(loanSchemaTransaction(f.prisma, SANCTION_OPERATION_SCHEMA, 'test.write', async tx => {
+    await expect(loanSchemaTransaction(f.prisma, SANCTION_OPERATION_SCHEMA, 'test.write', async tx => {
       await tx.query(native.sql.public.prestamos.update({ id: 'loan' }).build());
       f.setSchema(oldSchema());
       throw sqlError('42703');
-    }));
+    })).rejects.toMatchObject({ code: '42703' });
     expect(f.writes).toHaveLength(1);
     expect(f.committed()).toBe(0);
     expect(f.rollbacks()).toBe(1);
@@ -337,7 +339,7 @@ describe('loans/rules physical schema compatibility offline', () => {
 
   it.each(['42703', '42P01'].flatMap(code =>
     ['complete', 'missing', 'unknown'].map(metadata => ({ code, metadata })),
-  ))('revalidates $code/$metadata only after rollback outside the aborted runtime', async ({ code, metadata }) => {
+  ))('preserves $code/$metadata after rollback without catalog queries in tx', async ({ code, metadata }) => {
     const f = fixture();
     let inTransaction = false;
     let aborted = false;
@@ -350,7 +352,7 @@ describe('loans/rules physical schema compatibility offline', () => {
       try { return await work({ query: txQuery }); }
       finally { aborted = true; inTransaction = false; }
     });
-    const snapshot = vi.spyOn(f.provider, 'snapshot');
+    await f.provider.preflight();
     const runtime = vi.spyOn(f.client, 'runtime').mockImplementation(() => {
       expect(inTransaction).toBe(false);
       return f.runtime;
@@ -362,19 +364,13 @@ describe('loans/rules physical schema compatibility offline', () => {
       throw original;
     });
     const result = loanSchemaTransaction(f.prisma, SANCTION_OPERATION_SCHEMA, 'test.write', work);
-    if (metadata === 'complete') await expect(result).rejects.toBe(original);
-    else await expect(result).rejects.toMatchObject({ response: {
-      statusCode: 503, operation: 'test.write',
-      diagnostic: metadata === 'missing' ? 'SCHEMA_INCOMPLETE' : 'SCHEMA_UNKNOWN',
-    } });
+    await expect(result).rejects.toBe(original);
     expect(aborted).toBe(true);
     expect(work).toHaveBeenCalledOnce();
     expect(f.client.transaction).toHaveBeenCalledOnce();
-    expect(txQuery).toHaveBeenCalledTimes(2); // One preflight per bundle, never aborted metadata.
-    expect(runtime).toHaveBeenCalledTimes(2); // External preflight and post-rollback.
-    expect(snapshot.mock.calls.map(args => args[0])).toEqual([
-      undefined, undefined, { query: txQuery }, { query: txQuery }, undefined,
-    ]);
+    expect(txQuery).not.toHaveBeenCalled();
+    expect(runtime).not.toHaveBeenCalled();
+    expect(f.query.mock.calls.filter(([plan]) => JSON.stringify(plan).includes('pg_catalog.pg_class'))).toHaveLength(1);
     expect(f.writes).toHaveLength(0);
   });
 
@@ -450,7 +446,7 @@ describe('offline job pause/resume and bounded logs', () => {
     expect(logger.warn).toHaveBeenCalledTimes(6);
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('private');
   });
-  it('checks before candidates, pauses, reminds at most every 15m and resumes after provider TTL', async () => {
+  it('checks before candidates and does not resume on an unverified schema change', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
@@ -462,11 +458,11 @@ describe('offline job pause/resume and bounded logs', () => {
     f.setSchema(completeLoanSchema());
     await job.synchronize(); expect(candidates).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(30_001);
-    await job.synchronize(); expect(candidates).toHaveBeenCalledTimes(1); expect(log).toHaveBeenCalledTimes(1);
-    f.setSchema(oldSchema()); f.provider.invalidate();
-    await job.synchronize(); expect(warn).toHaveBeenCalledTimes(2);
+    await job.synchronize(); expect(candidates).not.toHaveBeenCalled(); expect(log).not.toHaveBeenCalled();
+    f.setSchema(oldSchema());
+    await job.synchronize(); expect(warn).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(15 * 60_000);
-    await job.synchronize(); expect(warn).toHaveBeenCalledTimes(3);
+    await job.synchronize(); expect(warn).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(warn.mock.calls)).not.toContain('private SQL');
   });
 
@@ -490,7 +486,7 @@ describe('offline job pause/resume and bounded logs', () => {
     const job = new ReservationExpiryService(f.reservations);
     await job.expire(); await job.expire();
     expect(f.calls).toHaveLength(0); expect(warn).toHaveBeenCalledTimes(1);
-    f.setSchema(completeLoanSchema()); f.provider.invalidate();
-    await job.expire(); expect(log).toHaveBeenCalledTimes(1);
+    f.setSchema(completeLoanSchema());
+    await job.expire(); expect(log).not.toHaveBeenCalled();
   });
 });

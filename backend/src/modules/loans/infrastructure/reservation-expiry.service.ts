@@ -1,9 +1,9 @@
-import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
 import { ReservationRepository } from '../domain/repositories/reservation.repository.js';
 import { LoanJobMonitor } from './loan-job-monitor.js';
 
 @Injectable()
-export class ReservationExpiryService implements OnModuleInit, OnModuleDestroy {
+export class ReservationExpiryService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(ReservationExpiryService.name);
   private readonly monitor: LoanJobMonitor;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -13,7 +13,7 @@ export class ReservationExpiryService implements OnModuleInit, OnModuleDestroy {
     this.monitor = LoanJobMonitor.forOwner(reservations, this.logger);
   }
 
-  onModuleInit(): void {
+  onApplicationBootstrap(): void {
     this.timer = setInterval(() => void this.expire(), 60_000);
     this.timer.unref();
     void this.expire();

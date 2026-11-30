@@ -18,6 +18,11 @@ export function completeLoanSchema(): SchemaMetadata {
       Object.entries(columns).map(([name, spec]) => ({ table, name, ...spec }))),
     constraints: [
       ...episodeChecks(),
+      ...[
+        ['configuracion_reservas_positive_revision_c2490804', '(version >= 1)'],
+        ['configuracion_reservas_singleton_check_7faf435e', '(id = 1)'],
+        ['configuracion_reservas_wait_check_fb2a7262', '(("pickupWaitMinutes" >= 1) AND ("pickupWaitMinutes" <= 240))'],
+      ].map(([name, expression]) => constraint({ table: 'configuracion_reservas', name, expression })),
       ...SCHEMA_ENUMS.map((e) => constraint({
         table: e.table, name: `${e.table}_check`, columns: [e.column],
         expression: `("${e.column}" IN (${e.values.map(v => `'${v}'`).join(',')}))`,

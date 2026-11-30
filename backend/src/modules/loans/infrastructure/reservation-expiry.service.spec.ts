@@ -7,7 +7,7 @@ describe('Reservation expiry', () => {
     const expire = vi.fn().mockResolvedValue([]);
     const service = new ReservationExpiryService({ expire } as any);
     try {
-      service.onModuleInit();
+      service.onApplicationBootstrap();
       await vi.waitFor(() => expect(expire).toHaveBeenCalledTimes(1));
       await vi.advanceTimersByTimeAsync(60_000);
       expect(expire).toHaveBeenCalledTimes(2);

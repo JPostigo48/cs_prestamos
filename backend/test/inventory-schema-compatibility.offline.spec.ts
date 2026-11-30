@@ -465,15 +465,18 @@ describe('inventory schema compatibility / native SQL / no database', () => {
   );
 
   it.each(risky)(
-    '%s: cached complete schema is revalidated INSIDE transaction before first write',
+    '%s: transaction uses the pinned schema without another catalog read',
     async (_name, work) => {
       const f = fixture();
       await f.capabilities.snapshot();
       f.atTransaction(() => f.changeSchema([]));
-      await expect(work(f.repository)).rejects.toMatchObject({
-        response: { diagnostic: 'SCHEMA_INCOMPLETE' },
-      });
-      expect(f.writes).toEqual([]);
+      try {
+        await work(f.repository);
+      } catch (error) {
+        // A later DDL change is not reclassified as a startup mismatch.
+        expect(error).not.toMatchObject({ response: { diagnostic: 'SCHEMA_INCOMPLETE' } });
+      }
+      expect(f.calls.filter(p => Array.isArray(p.parts) && JSON.stringify(p.parts).includes('pg_catalog.pg_class'))).toHaveLength(1);
     },
   );
 
@@ -576,21 +579,17 @@ describe('inventory schema compatibility / native SQL / no database', () => {
     ).toBeNull();
   });
 
-  it('actual count WHERE fails with 42703 after cached schema drift and safely becomes unknown, not zero', async () => {
+  it('actual count WHERE fails with 42703 after cached schema drift without fabricating zero', async () => {
     const f = fixture();
     await f.capabilities.snapshot();
     f.atCopyRead(() => f.changeSchema([]));
-    expect(
-      await f.repository.countAvailableCopiesByResource(resourceId),
-    ).toBeNull();
+    await expect(f.repository.countAvailableCopiesByResource(resourceId)).rejects.toMatchObject({ code: '42703' });
     const copyQueries = f.calls.filter(
       (p) => p.kind === 'select' && p.from.name === 'ejemplares',
     );
     expect(copyQueries).toHaveLength(1);
     expect(JSON.stringify(copyQueries[0])).toContain('condicionFisica');
-    expect((await f.repository.getCompatibility()).status).toBe(
-      'UPDATE_PENDING',
-    );
+    expect((await f.repository.getCompatibility()).status).toBe('READY');
     expect(f.writes).toEqual([]);
   });
 
@@ -703,7 +702,7 @@ describe('inventory schema compatibility / native SQL / no database', () => {
   );
 
   it.each(['42703', '42P01'])(
-    'read-only %s invalidates and retries with a fresh legacy projection, including count',
+    'read-only %s preserves SQL error, never re-inspects or retries',
     async (code) => {
       for (const read of [
         (r: PrismaInventoryRepository) => r.findCopiesByResource(resourceId),
@@ -714,13 +713,8 @@ describe('inventory schema compatibility / native SQL / no database', () => {
         await f.capabilities.snapshot();
         f.atRead(() => f.changeSchema([]));
         f.failRead(schemaError(code));
-        const result = await read(f.repository);
-        if (Array.isArray(result))
-          expect(result[0]).toMatchObject({
-            condicionFisica: null,
-            habilitado: null,
-          });
-        else expect(result).toBeNull();
+        await expect(read(f.repository)).rejects.toMatchObject({ code });
+        expect(f.calls.filter(p => Array.isArray(p.parts) && JSON.stringify(p.parts).includes('pg_catalog.pg_class'))).toHaveLength(1);
         expect(f.writes).toEqual([]);
       }
     },

@@ -15,6 +15,16 @@ async function bootstrap() {
       transform: true,
     }),
   );
-  await app.listen(process.env.PORT ?? 3000);
+  try {
+    await app.init(); // Connect and verify before any bootstrap job or HTTP listener.
+    await app.listen(process.env.PORT ?? 3000);
+  } catch (error) {
+    try {
+      await app.close();
+    } catch {
+      // Preserve the sanitized startup failure if cleanup also fails.
+    }
+    throw error;
+  }
 }
 await bootstrap();

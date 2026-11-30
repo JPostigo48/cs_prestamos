@@ -172,43 +172,45 @@ function evaluate(
   });
 }
 
-/** Lazy, process-local provider. Explicit runtimes always bypass and never populate shared cache. */
+/** One catalog snapshot per provider (and therefore per Nest application). */
 export class SchemaCapabilities {
-  private cached?: KnownSchemaCapabilities;
   private pending?: Promise<SchemaCapabilitySnapshot>;
-  private generation = 0;
-  private readonly ttl = 30_000;
+  private startup?: Promise<KnownSchemaCapabilities>;
 
   constructor(
     private readonly client: SchemaCapabilityClient,
     private readonly now = Date.now,
   ) {}
 
-  invalidate(): void {
-    this.generation++;
-    this.cached = undefined;
-    this.pending = undefined;
+  async snapshot(
+    _runtime?: SchemaCapabilityRuntime,
+  ): Promise<SchemaCapabilitySnapshot> {
+    return (this.pending ??= this.inspect());
   }
 
-  async snapshot(
-    runtime?: SchemaCapabilityRuntime,
-  ): Promise<SchemaCapabilitySnapshot> {
-    if (runtime) return this.inspect(runtime);
-    if (this.cached && this.now() - this.cached.checkedAt < this.ttl)
-      return this.cached;
-    if (this.pending) return this.pending;
-    const generation = this.generation;
-    const pending = this.inspect().then((snapshot) => {
-      if (this.generation === generation && snapshot.status === 'known')
-        this.cached = snapshot;
-      return snapshot;
-    });
-    this.pending = pending;
-    try {
-      return await pending;
-    } finally {
-      if (this.pending === pending) this.pending = undefined;
+  /** Fail closed before jobs and HTTP; never infer a mismatch from a failed read. */
+  preflight(): Promise<KnownSchemaCapabilities> {
+    return (this.startup ??= this.verifyStartup());
+  }
+
+  private async verifyStartup(): Promise<KnownSchemaCapabilities> {
+    const inspected = await this.snapshot();
+    if (inspected.status === 'unknown') {
+      const error = new SchemaCapabilityUnavailableException('startup', 'SCHEMA_UNKNOWN');
+      error.message = 'SCHEMA_UNKNOWN: METADATA_UNAVAILABLE';
+      throw error;
     }
+    const snapshot = inspected;
+    const missing = Object.entries(snapshot.bundles)
+      .filter(([, available]) => !available)
+      .map(([name]) => name);
+    if (missing.length) {
+      const error = new SchemaCapabilityUnavailableException('startup', 'SCHEMA_INCOMPLETE');
+      // Names come only from the fixed, application-owned bundle list.
+      error.message = `SCHEMA_INCOMPLETE: ${missing.join(', ')}`;
+      throw error;
+    }
+    return snapshot;
   }
 
   async assert(
@@ -225,16 +227,13 @@ export class SchemaCapabilities {
     return snapshot;
   }
 
-  /** Call only after the owning transaction has rolled back. Never reuse its
-   * runtime or retry work: SQLSTATE alone does not prove a missing dependency.
-   */
+  /** SQLSTATE alone cannot prove schema drift after the startup snapshot. */
   async rethrowAfterRollback(
     error: unknown,
     bundles: readonly SchemaCapabilityBundle[],
     operation: string,
   ): Promise<never> {
     if (!isSchemaReadFailure(error)) throw error;
-    this.invalidate();
     const snapshot = this.requireKnown(await this.snapshot(), operation);
     if (bundles.some((bundle) => !snapshot.bundles[bundle]))
       throw new SchemaCapabilityUnavailableException(
@@ -244,29 +243,15 @@ export class SchemaCapabilities {
     throw error;
   }
 
-  /** Read-only, outside failed transactions. At most one retry; never retry writes.
-   * Recreate the whole read in each callback. A failed PostgreSQL transaction must
-   * be rolled back by the caller, not reused for metadata checks or fallback.
-   */
+  /** Read using the startup snapshot; never retry SQL or re-inspect on failures. */
   async read<T>(
     bundle: SchemaCapabilityBundle,
     operation: string,
     primary: (snapshot: KnownSchemaCapabilities) => Promise<T>,
     fallback: (snapshot: KnownSchemaCapabilities) => Promise<T>,
   ): Promise<T> {
-    let snapshot = this.requireKnown(await this.snapshot(), operation);
-    try {
-      return await (snapshot.bundles[bundle]
-        ? primary(snapshot)
-        : fallback(snapshot));
-    } catch (error) {
-      if (!isSchemaReadFailure(error)) throw error;
-      this.invalidate();
-      snapshot = this.requireKnown(await this.snapshot(), operation);
-      // A confirmed complete bundle cannot justify hiding an unrelated SQL bug.
-      if (snapshot.bundles[bundle]) return primary(snapshot);
-      return fallback(snapshot);
-    }
+    const snapshot = this.requireKnown(await this.snapshot(), operation);
+    return snapshot.bundles[bundle] ? primary(snapshot) : fallback(snapshot);
   }
 
   private requireKnown(
@@ -281,16 +266,14 @@ export class SchemaCapabilities {
     return snapshot;
   }
 
-  private async inspect(
-    runtime?: SchemaCapabilityRuntime,
-  ): Promise<SchemaCapabilitySnapshot> {
+  private async inspect(): Promise<SchemaCapabilitySnapshot> {
     try {
       return evaluate(
-        await readSchemaMetadata(this.client, runtime ?? this.client.runtime()),
+        await readSchemaMetadata(this.client, this.client.runtime()),
         this.now(),
       );
     } catch {
-      // Neither negative cache nor fallback on network, permission, SQL or decoding failures.
+      // Indeterminate is pinned too: the application cannot start on this snapshot.
       return Object.freeze({
         status: 'unknown',
         checkedAt: this.now(),

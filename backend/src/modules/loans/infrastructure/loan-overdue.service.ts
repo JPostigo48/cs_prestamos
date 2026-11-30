@@ -2,7 +2,7 @@ import {
   Injectable,
   Logger,
   type OnModuleDestroy,
-  type OnModuleInit,
+  type OnApplicationBootstrap,
 } from '@nestjs/common';
 import { LoanOverdueSynchronizer } from './loan-overdue-synchronizer.js';
 import { LoanJobMonitor } from './loan-job-monitor.js';
@@ -12,7 +12,7 @@ export const OVERDUE_BATCH_SIZE = 25;
 export const OVERDUE_MAX_BATCHES = 4;
 
 @Injectable()
-export class LoanOverdueService implements OnModuleInit, OnModuleDestroy {
+export class LoanOverdueService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(LoanOverdueService.name);
   private readonly monitor = new LoanJobMonitor(this.logger);
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -23,7 +23,7 @@ export class LoanOverdueService implements OnModuleInit, OnModuleDestroy {
 
   constructor(private readonly synchronizer: LoanOverdueSynchronizer) {}
 
-  onModuleInit(): void {
+  onApplicationBootstrap(): void {
     this.stopped = false;
     this.timer = setInterval(() => void this.synchronize(), 60_000);
     this.timer.unref();
