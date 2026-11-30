@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onScopeDispose, ref } from 'vue'
+import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { getSession } from '../../auth/api/auth-api'
 import { isStaff } from '../../auth/access-policy'
 import {
@@ -8,8 +8,10 @@ import {
   pickupReservation,
   type Reservation,
 } from '../api/reservations-api'
-import { errorMessage, useRemote } from '../../../shared/composables/useRemote'
+import { operationError, operationMessage, reservationStatusLabel } from '../operation-presentation'
+import { useOperationPage } from '../useOperationPage'
 import RemoteState from '../../../shared/components/RemoteState.vue'
+import PaginationControls from '../../../shared/components/PaginationControls.vue'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
 import StatusBadge from '../../../shared/components/StatusBadge.vue'
 import { useCopyDetails } from '../../inventory/useCopyDetails'
@@ -20,33 +22,33 @@ import { inventoryActionAllowed, inventoryCompatibilityMessage } from '../../inv
 const props = defineProps<{ staff?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const session = getSession()!
-const page = ref(1)
 const view = ref<'CONFIRMADA' | 'TODOS' | 'VENCIDA'>('CONFIRMADA')
-const remote = useRemote(
-  (signal) =>
-    listReservations({ ...(props.staff && isStaff(session.user.role) ? { status: 'CONFIRMADA' } : { userId: session.user.id, ...(view.value !== 'TODOS' ? { status: view.value } : {}) }), page: String(page.value), limit: '20' }, signal),
-  () => true,
-  !props.staff,
+const staffQueue = () => props.staff && isStaff(session.user.role)
+const { remote, result, pagerModel, changePage } = useOperationPage(
+  () => staffQueue() ? 'staff' : view.value,
+  (page, signal) => listReservations({ ...(staffQueue() ? { status: 'CONFIRMADA' } : { userId: session.user.id, ...(view.value !== 'TODOS' ? { status: view.value } : {}) }), page: String(page), limit: '20' }, signal),
+  { capabilityMessage: 'No podemos consultar las reservas en este momento. Vuelve a intentarlo más tarde.' },
 )
-function move(offset: number) { page.value += offset; void remote.refresh() }
-function changeView(value: typeof view.value) { view.value = value; page.value = 1; void remote.refresh() }
+const loadError = computed(() => operationMessage(remote.error.value, 'No pudimos consultar las reservas. Vuelve a intentarlo.'))
 let timer: ReturnType<typeof setInterval> | undefined
 function refreshVisible() {
   if (remote.data.value && !remote.loading.value && !sending.value && !selected.value)
     void remote.refresh()
 }
-// Reconsulta solo una lista ya abierta; conserva cualquier entrega pendiente.
-defineExpose({ refresh: refreshVisible })
 onMounted(() => {
-  window.addEventListener('focus', refreshVisible)
-  timer = setInterval(refreshVisible, 60_000)
+  // La vista del operador se monta al abrir su pestaña y se revalida al volver;
+  // los recordatorios periódicos existentes se reservan para la vista personal.
+  if (!props.staff) {
+    window.addEventListener('focus', refreshVisible)
+    timer = setInterval(refreshVisible, 60_000)
+  }
 })
 onScopeDispose(() => {
   window.removeEventListener('focus', refreshVisible)
   if (timer) clearInterval(timer)
 })
-const copies = useCopyDetails(() => remote.data.value?.items ?? null, { revalidateOnChange: true })
-const users = useUserDetails(() => props.staff ? remote.data.value?.items ?? null : null)
+const copies = useCopyDetails(() => result.value?.items ?? null, { revalidateOnChange: true })
+const users = useUserDetails(() => props.staff ? result.value?.items ?? null : null)
 const selected = ref<Reservation | null>(null),
   reason = ref(''),
   sending = ref(false),
@@ -68,8 +70,8 @@ async function confirm() {
   error.value = ''
   try {
     if (props.staff) {
-      const loan = await pickupReservation(selected.value.id)
-      notice.value = 'Entrega confirmada. Préstamo ' + loan.id
+      await pickupReservation(selected.value.id)
+      notice.value = 'Entrega confirmada. Consulta el préstamo en Activos.'
     } else {
       await cancelReservation(selected.value.id, reason.value)
       notice.value = 'Cancelación confirmada.'
@@ -78,7 +80,7 @@ async function confirm() {
     emit('changed')
     await remote.refresh()
   } catch (cause) {
-    error.value = errorMessage(cause)
+    error.value = operationError(cause)
     uncertain.value = cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)
   } finally {
     sending.value = false
@@ -87,29 +89,27 @@ async function confirm() {
 </script>
 <template>
   <section class="panel stack reservations-panel" :class="{ 'staff-reservations': staff }">
-    <h2>{{ staff ? 'Entregas de reservas' : 'Mis reservas' }}</h2>
+    <h2 ref="operationHeading" tabindex="-1">{{ staff ? 'Entregas de reservas' : 'Mis reservas' }}</h2>
     <div v-if="!staff" class="row" role="group" aria-label="Vista de reservas">
-      <button :aria-pressed="view === 'CONFIRMADA'" @click="changeView('CONFIRMADA')">Activas</button>
-      <button :aria-pressed="view === 'TODOS'" @click="changeView('TODOS')">Historial completo</button>
-      <button :aria-pressed="view === 'VENCIDA'" @click="changeView('VENCIDA')">Vencidas</button>
+      <button :aria-pressed="view === 'CONFIRMADA'" @click="view = 'CONFIRMADA'">Activas</button>
+      <button :aria-pressed="view === 'TODOS'" @click="view = 'TODOS'">Historial completo</button>
+      <button :aria-pressed="view === 'VENCIDA'" @click="view = 'VENCIDA'">Vencidas</button>
     </div>
     <p class="muted">{{ staff ? 'Verifica las reservas confirmadas y la identidad del titular antes de entregar un equipo.' : 'Consulta tus reservas y su hora límite de recogida. Si la consulta falla, no podremos confirmar su estado.' }}</p>
-    <button v-if="staff" :disabled="remote.loading.value" @click="remote.refresh">Consultar / actualizar reservas</button>
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
-    <RemoteState :loading="remote.loading.value" :error="remote.error.value" @retry="remote.refresh"
-      ><template v-if="remote.data.value">
-        <p>{{ remote.data.value.total }} reservas</p>
-        <div class="cards">
-          <article v-for="item in remote.data.value.items" :key="item.id" class="panel stack reservation-card">
-            <h3 v-if="staff">{{ users[item.userId]?.name || 'Titular · ' + item.userId }}</h3>
+    <RemoteState :loading="remote.loading.value" :error="loadError" @retry="remote.refresh"
+      ><template v-if="result">
+        <p v-if="result.total">{{ result.total }} {{ result.total === 1 ? 'reserva' : 'reservas' }}</p>
+        <div v-if="result.items.length" class="cards">
+          <article v-for="item in result.items" :key="item.id" class="panel stack reservation-card">
+            <h3 v-if="staff">{{ users[item.userId]?.name || 'Datos del titular no disponibles' }}</h3>
             <h3 v-else><RouterLink v-if="copies[item.copyId]" :to="'/app/catalog/' + copies[item.copyId]!.recurso.id">{{ copies[item.copyId]!.recurso.nombre }}</RouterLink><span v-else>Reserva de recurso</span></h3>
-            <StatusBadge :tone="item.status === 'CONFIRMADA' ? 'info' : 'neutral'">{{ item.status.replaceAll('_', ' ') }}</StatusBadge>
+            <StatusBadge :tone="item.status === 'CONFIRMADA' ? 'info' : 'neutral'">{{ reservationStatusLabel[item.status] }}</StatusBadge>
             <p v-if="item.status === 'VENCIDA'" class="muted">La reserva venció y conserva su historial. <RouterLink to="/app/personal">Consultar mi historial de sanciones</RouterLink>.</p>
             <p v-if="staff" class="reservation-resource"><RouterLink v-if="copies[item.copyId]" :to="'/app/catalog/' + copies[item.copyId]!.recurso.id">{{ copies[item.copyId]!.recurso.nombre }}</RouterLink><span v-else>Reserva de recurso</span></p>
-            <p class="muted">Ejemplar {{ copies[item.copyId]?.codigoInventario || item.copyId }}</p>
+            <p class="muted">{{ copies[item.copyId]?.codigoInventario ? 'Ejemplar ' + copies[item.copyId]!.codigoInventario : 'Datos del ejemplar no disponibles' }}</p>
             <p v-if="item.status === 'CONFIRMADA' && inventoryCompatibilityMessage(copies[item.copyId]?.compatibility)" role="status">{{ inventoryCompatibilityMessage(copies[item.copyId]?.compatibility) }}</p>
             <dl class="reservation-dates"><div><dt>Hora de recogida</dt><dd>{{ dateTime(item.requestedAt) }}</dd></div><div><dt>Límite de recogida</dt><dd>{{ dateTime(item.pickupDeadline) }}</dd></div></dl>
-            <details class="muted"><summary>Referencia de reserva</summary><p>Reserva {{ item.id }}</p><p v-if="staff">Titular · {{ item.userId }}</p></details>
             <button
               :class="{ primary: staff }"
               v-if="item.status === 'CONFIRMADA' && (staff || item.userId === session.user.id)"
@@ -120,29 +120,27 @@ async function confirm() {
             </button>
           </article>
         </div>
-        <p v-if="!remote.data.value.items.length">No hay reservas en la respuesta recibida.</p>
-        <nav class="row" aria-label="Páginas de reservas">
-          <button :disabled="remote.loading.value || page <= 1" @click="move(-1)">Anterior</button>
-          <span>Página {{ remote.data.value.page }}</span>
-          <button :disabled="remote.loading.value || page * remote.data.value.limit >= remote.data.value.total" @click="move(1)">Siguiente</button>
-        </nav>
+        <p v-else role="status">{{ result.total ? 'No hay reservas para mostrar en esta página.' : (staff || view === 'CONFIRMADA') ? 'No hay reservas pendientes de recogida.' : view === 'VENCIDA' ? 'No hay reservas vencidas.' : 'Aún no tienes reservas.' }}</p>
       </template></RemoteState
     >
+    <div v-if="pagerModel && (pagerModel.page > 1 || pagerModel.next === 'yes')" ref="operationPager">
+      <PaginationControls :model="pagerModel" label="Páginas de reservas" :busy="remote.loading.value" @page-change="changePage" />
+    </div>
   </section>
   <ModalDialog
     v-if="selected"
     :title="staff ? 'Confirmar recogida' : 'Cancelar reserva propia'"
-    :subtitle="copies[selected.copyId]?.recurso.nombre"
+     :subtitle="copies[selected.copyId]?.recurso.nombre || 'Datos del recurso no disponibles'"
     compact
     :busy="sending"
     @close="selected = null"
     ><form class="stack" @submit.prevent="confirm">
-      <p>Reserva {{ selected.id }} · ejemplar {{ selected.copyId }}</p>
+       <p>{{ copies[selected.copyId]?.codigoInventario ? 'Ejemplar ' + copies[selected.copyId]!.codigoInventario : 'Datos del ejemplar no disponibles' }}</p>
       <label v-if="!staff">Motivo opcional<textarea v-model="reason" maxlength="500" /></label>
       <p v-else>Verifica la identidad del titular antes de entregar el ejemplar.</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <p v-if="uncertain" class="error">
-        Resultado incierto. Consulta reservas y préstamos antes de repetir.
+         Resultado incierto. Consulta reservas y préstamos antes de repetir la operación.
       </p>
       <div class="row">
         <button type="button" :disabled="sending" @click="selected = null">Cerrar</button

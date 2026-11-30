@@ -3,16 +3,18 @@ export { historyState, type HistoryState } from '../personal-history'
 </script>
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { CalendarClock, BookOpen, Clock, CircleCheck, TriangleAlert } from '@lucide/vue'
 import { getSession } from '../../auth/api/auth-api'
 import { getHistory } from '../../users/api/student-api'
 import { parseLoans } from '../api/loan-contracts'
-import ClosureHistoryNotice from '../components/ClosureHistoryNotice.vue'
+import type { Loan } from '../api/loans-api'
 import { cancelReservation, type Reservation } from '../api/reservations-api'
 import { combineHistory, getPersonalReservations, type OperationState } from '../personal-history'
 import { pendingMutation } from '../../../shared/api/mutation-guard'
 import { useCopyDetails } from '../../inventory/useCopyDetails'
-import { errorMessage, useRemote } from '../../../shared/composables/useRemote'
+import { useRemote } from '../../../shared/composables/useRemote'
+import { operationError, operationMessage } from '../operation-presentation'
 import RemoteState from '../../../shared/components/RemoteState.vue'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
 import StatusBadge from '../../../shared/components/StatusBadge.vue'
@@ -24,7 +26,7 @@ const loans = useRemote(async signal => parseLoans(await getHistory(session.user
 const reservations = useRemote(signal => getPersonalReservations(session.user.id, signal))
 const operations = computed(() => combineHistory(loans.data.value ?? [], reservations.data.value ?? []))
 const copies = useCopyDetails(() => operations.value)
-const filter = ref('TODOS')
+const filter = ref(useRoute()?.query.filter === 'por-recoger' ? 'PENDIENTES' : 'TODOS')
 const filters = [
   { key: 'TODOS', label: 'Todo el historial', states: [] },
   { key: 'PENDIENTES', label: 'Por recoger', states: ['POR_RECOGER'] },
@@ -40,6 +42,21 @@ const labels: Record<OperationState, string> = {
   CANCELADA: 'Reserva cancelada', CONVERTIDA: 'Reserva convertida a préstamo',
   ACTIVO: 'Préstamo activo', VENCIDO: 'Préstamo vencido', DEVUELTO: 'Préstamo devuelto', PROGRAMADO: 'Préstamo programado',
 }
+// El aviso compartido también se usa en vistas operativas: aquí solo hay un cierre
+// pendiente de explicar si el préstamo ya terminó o el registro contradice su estado.
+function historyNotice(loan: Loan): string {
+  if (loan.status === 'ACTIVO' || loan.status === 'PLANIFICADO')
+    return loan.return ? 'Hay una devolución registrada, pero el préstamo aún figura en curso. Consulta con el personal.' : ''
+  if (loan.closure) return ''
+  if (loan.status === 'CERRADO_POR_INCIDENCIA')
+    return 'Este préstamo figura cerrado por incidencia, pero no hay detalles del cierre disponibles. Consulta con el personal si necesitas conocer sus efectos.'
+  return loan.return
+    ? 'Tu devolución está registrada, pero no hay detalles del cierre disponibles. Consulta con el personal si necesitas conocer sus efectos.'
+    : 'Este préstamo figura como devuelto, pero no se muestra la fecha de devolución ni el detalle del cierre. Consulta con el personal.'
+}
+const readableConsequence: Record<string, string> = {
+  LATE: 'Retraso', DAMAGE: 'Daño', LOSS: 'Pérdida', OVERDUE: 'Retraso',
+}
 const selected = ref<Reservation | null>(null), reason = ref(''), sending = ref(false), error = ref(''), notice = ref('')
 function select(item: Reservation) { selected.value = item; reason.value = ''; error.value = '' }
 async function cancel() {
@@ -53,20 +70,20 @@ async function cancel() {
     selected.value = null
     notice.value = 'Reserva cancelada.'
     await Promise.all([reservations.refresh(), loans.refresh()])
-  } catch (cause) { error.value = errorMessage(cause) }
+  } catch (cause) { error.value = operationError(cause) }
   finally { sending.value = false }
 }
 </script>
 <template>
-  <header class="history-heading"><h1>Mis reservas y préstamos</h1><p class="muted">De la reserva a la devolución, en un solo historial.</p></header>
+  <p class="muted history-intro">De la reserva a la devolución, en un solo historial.</p>
   <section class="panel stack">
     <div class="row history-filters" role="group" aria-label="Filtrar historial">
       <button v-for="option in filters" :key="option.key" type="button" :class="{ primary: filter === option.key }" :aria-pressed="filter === option.key" @click="filter = option.key">
         {{ option.label }} ({{ operations.filter(item => matches(item.state, option.key)).length }})
       </button>
     </div>
-    <div aria-label="Carga de reservas"><RemoteState :loading="reservations.loading.value" :error="reservations.error.value" @retry="reservations.refresh" /></div>
-    <div aria-label="Carga de préstamos"><RemoteState :loading="loans.loading.value" :error="loans.error.value" @retry="loans.refresh" /></div>
+    <div aria-label="Carga de reservas"><RemoteState :loading="reservations.loading.value" :error="operationMessage(reservations.error.value, 'No pudimos consultar tus reservas. Vuelve a intentarlo.')" @retry="reservations.refresh" /></div>
+    <div aria-label="Carga de préstamos"><RemoteState :loading="loans.loading.value" :error="operationMessage(loans.error.value, 'No pudimos consultar tus préstamos. Vuelve a intentarlo.')" @retry="loans.refresh" /></div>
     <p v-if="reservations.error.value || loans.error.value || reservations.loading.value || loans.loading.value" class="muted">El historial y los contadores estarán completos cuando terminen ambas consultas.</p>
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <p v-if="reservations.data.value && loans.data.value && !operations.length">Aún no tienes reservas ni préstamos. <RouterLink to="/app/catalog">Explora el catálogo</RouterLink>.</p>
@@ -79,12 +96,27 @@ async function cancel() {
             <StatusBadge :tone="item.state.includes('VENCID') ? 'danger' : item.state === 'DEVUELTO' ? 'success' : 'info'">{{ labels[item.state] }}</StatusBadge>
           </div>
           <p v-if="item.loan && item.reservation" class="muted">Originado en tu reserva · recogida <time :datetime="item.reservation.pickedUpAt || item.loan.startsAt">{{ dateTime(item.reservation.pickedUpAt || item.loan.startsAt) }}</time></p>
-          <p v-else-if="item.loan" class="muted">Préstamo · sin reserva vinculada{{ reservations.data.value ? '' : ' en los datos disponibles' }}</p>
-          <p class="operation-date"><Clock :size="14" aria-hidden="true" /> {{ item.dateLabel }} <time :datetime="item.relevantAt">{{ dateTime(item.relevantAt) }}</time></p>
-          <ClosureHistoryNotice v-if="item.loan" :loan="item.loan" />
-          <p v-if="item.state === 'CERRADO_POR_INCIDENCIA'">{{ item.loan?.closure?.reason === 'ROBO' ? 'Robo' : item.loan?.closure?.reason === 'PERDIDA' ? 'Pérdida' : 'Pérdida o robo' }}: cierre sin devolución real.</p>
-          <p v-if="item.state === 'POR_RECOGER'">Recoge antes del <time :datetime="item.reservation!.pickupDeadline">{{ dateTime(item.reservation!.pickupDeadline) }}</time>.</p>
-          <p v-if="item.loan && ['ACTIVO', 'VENCIDO', 'PROGRAMADO'].includes(item.state)">{{ item.state === 'VENCIDO' ? 'Devuelve el recurso cuanto antes. Fecha límite:' : 'Devolución límite:' }} <time :datetime="item.loan.endsAt">{{ dateTime(item.loan.endsAt) }}</time></p>
+          <p class="operation-date"><Clock :size="14" aria-hidden="true" />
+            <template v-if="item.state === 'POR_RECOGER'">Recoge antes del <time :datetime="item.reservation!.pickupDeadline">{{ dateTime(item.reservation!.pickupDeadline) }}</time></template>
+            <template v-else-if="item.loan && ['ACTIVO', 'PROGRAMADO'].includes(item.state)">Devolución límite: <time :datetime="item.loan.endsAt">{{ dateTime(item.loan.endsAt) }}</time></template>
+            <template v-else-if="item.state === 'VENCIDO'">Venció el <time :datetime="item.loan!.endsAt">{{ dateTime(item.loan!.endsAt) }}</time></template>
+            <template v-else-if="item.state === 'CERRADO_POR_INCIDENCIA' && !item.loan?.closure">Inicio del préstamo: <time :datetime="item.loan!.startsAt">{{ dateTime(item.loan!.startsAt) }}</time></template>
+            <template v-else-if="item.state === 'DEVUELTO' && !item.loan?.return">Fecha de devolución no disponible</template>
+            <template v-else-if="item.state === 'DEVUELTO' && item.loan?.return">Devuelto el <time :datetime="item.loan.return.returnedAt">{{ dateTime(item.loan.return.returnedAt) }}</time></template>
+            <template v-else>{{ item.dateLabel }} <time :datetime="item.relevantAt">{{ dateTime(item.relevantAt) }}</time></template>
+          </p>
+          <p v-if="item.loan && ['ACTIVO', 'VENCIDO', 'PROGRAMADO'].includes(item.state) && item.loan.startsAt !== item.loan.endsAt" class="muted">{{ item.state === 'PROGRAMADO' ? 'Inicio previsto:' : 'Inicio del préstamo:' }} <time :datetime="item.loan.startsAt">{{ dateTime(item.loan.startsAt) }}</time></p>
+          <p v-if="item.state === 'VENCIDO'">Devuelve el recurso cuanto antes.</p>
+          <p v-if="item.loan && historyNotice(item.loan)" role="status">{{ historyNotice(item.loan) }}</p>
+          <p v-if="item.state === 'CERRADO_POR_INCIDENCIA' && item.loan?.closure">Motivo: {{ item.loan.closure.reason === 'ROBO' ? 'robo' : 'pérdida' }}.</p>
+          <details v-if="item.loan?.return?.observation || item.loan?.closure && (item.loan.consequences?.length || item.loan.reward?.effectivePoints || item.loan.closure.inspection?.evidenceIds.length || item.loan.cancelledReservationIds?.length)">
+            <summary>{{ !item.loan?.closure ? 'Observación de la devolución' : 'Detalles del cierre' }}</summary>
+            <p v-if="item.loan?.return?.observation">Observación: {{ item.loan.return.observation }}</p>
+            <ul v-if="item.loan?.consequences?.length"><li v-for="consequence in item.loan.consequences" :key="consequence.violationId">{{ readableConsequence[consequence.kind] ?? 'Consecuencia registrada' }}: {{ consequence.effectivePenaltyTotal }} puntos de descuento<span v-if="consequence.suspensionDays">; suspensión de {{ consequence.suspensionDays }} días</span>.</li></ul>
+            <p v-if="item.loan?.reward?.effectivePoints">Recompensa: {{ item.loan.reward.effectivePoints }} puntos de confianza.</p>
+            <p v-if="item.loan?.closure?.inspection?.evidenceIds.length">Evidencias de la devolución: {{ item.loan.closure.inspection.evidenceIds.length }}.</p>
+            <p v-if="item.loan?.cancelledReservationIds?.length">Reservas canceladas al cerrar: {{ item.loan.cancelledReservationIds.length }}.</p>
+          </details>
           <p v-if="item.state === 'RESERVA_VENCIDA'" class="muted">El plazo de recogida terminó. <RouterLink to="/app/personal">Ver mi confianza y sanciones</RouterLink>.</p>
           <details v-if="item.reservation?.cancellationReason"><summary>Motivo de cancelación</summary><p>{{ item.reservation.cancellationReason }}</p></details>
           <p v-if="item.state === 'POR_RECOGER' && inventoryCompatibilityMessage(copies[item.copyId]?.compatibility)" role="status">{{ inventoryCompatibilityMessage(copies[item.copyId]?.compatibility) }}</p>
@@ -103,8 +135,7 @@ async function cancel() {
   </ModalDialog>
 </template>
 <style scoped>
-.history-heading { margin-bottom: 24px; }
-.history-heading p { font-size: 14px; margin-top: 8px; }
+.history-intro { margin: 0 0 24px; font-size: 14px; }
 .history-filters { flex-wrap: wrap; }
 .history-filters button { font-size: 13px; }
 .history-list { display: grid; gap: 12px; }

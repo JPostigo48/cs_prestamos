@@ -26,7 +26,7 @@ for (const state of [undefined, 'UNAVAILABLE', 'AVAILABLE']) test(`historial ${s
   const parsed = contracts.parseLoan(loan)
   assert.deepEqual(parsed.return, loan.return)
   const app = mount(Notice, { loan: parsed })
-  try { assert.match(text(app.root), state === 'AVAILABLE' ? /No se encontró un cierre integral persistido/ : /Historial de cierre no disponible/); assert.doesNotMatch(text(app.root), /Sin consecuencias|Sin recompensa/) }
+  try { assert.match(text(app.root), state === 'AVAILABLE' ? /No se encontró un cierre integral registrado/ : /Historial de cierre no disponible/); assert.doesNotMatch(text(app.root), /Sin consecuencias|Sin recompensa/) }
   finally { app.unmount() }
 })
 for (const value of [null, undefined, 'UNKNOWN', true, {}, ['AVAILABLE'], ['UNAVAILABLE']]) test(`metadato presente inválido no cae a legacy: ${JSON.stringify(value)}`, () => {
@@ -111,10 +111,10 @@ test('503 renderizado: aviso temporal, datos bloqueados y reintento exclusivamen
     await flush(); await model(findAll(app.root, n => n.tag === 'input' && n.props.type === 'radio')[0], 'SANO')
     await event(find(app.root, 'form'), 'submit')
     assert.match(text(app.root), /temporalmente no disponible/); assert.match(text(app.root), /no se utilizará una devolución básica alternativa/)
-    assert.match(text(app.root), /SCHEMA_CAPABILITY_UNAVAILABLE: loans\.close/)
-    assert.equal(find(app.root, 'button', 'Confirmar devolución integral').props.disabled, true)
+    assert.doesNotMatch(text(app.root), /SCHEMA_CAPABILITY_UNAVAILABLE|loans\.close/)
+    assert.equal(find(app.root, 'button', 'Confirmar devolución').props.disabled, true)
     const original = api.getPendingClosure('loan')
-    await event(find(app.root, 'button', 'Reintentar mismo cuerpo y UUID'), 'click')
+    await event(find(app.root, 'button', 'Reintentar la misma operación'), 'click')
     assert.equal(writes, 2); assert.deepEqual(api.getPendingClosure('loan'), original)
   } finally { app.unmount() }
 })
@@ -129,7 +129,6 @@ for (const staff of [false, true]) test(`reservas ${staff ? 'entrega' : 'cancela
   }
   const app = mount(Reservations, { staff })
   try {
-    if (staff) await event(find(app.root, 'button', 'Consultar / actualizar reservas'), 'click')
     await flush(); await flush()
     assert.match(text(app.root), /Actualización de inventario pendiente/)
     assert.equal(find(app.root, 'button', staff ? 'Confirmar entrega' : 'Cancelar mi reserva').props.disabled, true)

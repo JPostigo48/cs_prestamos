@@ -44,10 +44,10 @@ const fixture = [
 
 const resourceNames = { c1: 'Álgebra lineal', c2: 'Cálculo diferencial', c3: 'Física universitaria', c4: 'Historia de Perú' }
 
-function mockFetch(history = fixture) {
+function mockFetch(history = fixture, reservations = []) {
   globalThis.fetch = async (url) => {
     const path = String(url)
-    if (path.includes('/loans/reservations')) return Response.json({ items: [], total: 0, page: 1, limit: 100 })
+    if (path.includes('/loans/reservations')) return Response.json({ items: reservations, total: reservations.length, page: 1, limit: 100 })
     if (path.includes('/history')) return Response.json(history)
     const id = path.split('/inventory/copies/')[1]
     return Response.json({ id, recursoId: 'r-' + id, condicionFisica: 'APTO', habilitado: true, codigoInventario: 'INV-' + id.length + id.charCodeAt(0), estado: 'PRESTADO', recurso: { id: 'r-' + id, nombre: resourceNames[id] ?? 'Recurso', categoriaId: 'cat' } })
@@ -63,7 +63,8 @@ for (const kind of ['PERDIDA', 'ROBO']) test(`historial ${kind}: terminal no es 
     await flush(); await flush()
     assert.equal(historyState(result, Date.now()), 'CERRADO_POR_INCIDENCIA')
     assert.match(text(app.root), /cerrado por incidencia · no devuelto/)
-    assert.match(text(app.root), kind === 'ROBO' ? /Robo: cierre sin devolución real/ : /Pérdida: cierre sin devolución real/)
+    assert.match(text(app.root), kind === 'ROBO' ? /Motivo: robo/ : /Motivo: pérdida/)
+    assert.equal((text(app.root).match(/no devuelto/g) ?? []).length, 1)
     assert.doesNotMatch(text(app.root), /Préstamo devuelto|Devuelto el/)
     await event(find(app.root, 'button', 'Finalizados'), 'click')
     assert.equal(findAll(app.root, n => n.tag === 'article').length, 1)
@@ -82,7 +83,8 @@ for (const role of ['USUARIO', 'OPERADOR', 'ADMINISTRADOR']) test(`reservas y pr
   const app = mount(Page)
   try {
     await flush()
-    assert.match(text(app.root), /Mis reservas y préstamos/)
+    assert.match(text(app.root), /De la reserva a la devolución, en un solo historial/)
+    assert.equal(find(app.root, 'h1'), undefined) // El título institucional lo aporta la cabecera de la ruta.
     assert.equal(find(app.root, 'button', 'Consultar'), undefined)
     assert.equal(calls.length, 2)
     assert.equal(calls[0][0], '/api/loans/user/' + session(role).user.id + '/history')
@@ -159,7 +161,7 @@ test('mi historial: tarjetas con recursos, fechas, orden reciente y etiquetas de
   const app = await openPage()
   try {
     await flush(); await flush()
-    assert.match(text(app.root), /Mis reservas y préstamos/)
+    assert.match(text(app.root), /De la reserva a la devolución, en un solo historial/)
     const cards = findAll(app.root, n => n.tag === 'article')
     assert.equal(cards.length, 4)
     // Más reciente primero: startsAt descendente.
@@ -171,9 +173,64 @@ test('mi historial: tarjetas con recursos, fechas, orden reciente y etiquetas de
     assert.match(text(cards[3]), /Préstamo devuelto/)
     assert.match(text(cards[3]), /Devuelto el/)
     assert.match(text(cards[1]), /Devolución límite/)
+    assert.equal(findAll(cards[1], n => n.props?.class === 'operation-date').length, 1)
+    assert.doesNotMatch(text(cards[1]), /Historial de cierre|sin reserva vinculada|Sin consecuencias|Sin recompensa/)
+    assert.doesNotMatch(text(cards[0]), /Historial de cierre/)
     // Sin IDs técnicos a la vista.
     assert.equal(text(app.root).includes('l-overdue'), false)
     assert.equal(text(app.root).includes('r-c2'), false)
+  } finally { app.unmount(); await flush() }
+})
+
+test('historial personal: distingue devolución antigua, finalización sin fecha y registro contradictorio sin avisar en préstamos abiertos', async () => {
+  const loans = [
+    { ...fixture[0], closureHistory: 'AVAILABLE', closure: null, consequences: [], reward: null, copy: null, cancelledReservationIds: [] },
+    { ...fixture[0], id: 'missing-return', copyId: 'c2', return: null },
+    { ...fixture[2], closureHistory: 'UNAVAILABLE', closure: null, consequences: [], reward: null, copy: null, cancelledReservationIds: [] },
+    { ...fixture[3], return: { returnedAt: futureIso(-1) } },
+  ]
+  mockFetch(loans)
+  const app = await openPage()
+  try {
+    await flush(); await flush()
+    const cards = findAll(app.root, n => n.tag === 'article')
+    const byName = name => cards.find(card => text(card).includes(name))
+    assert.match(text(byName('Álgebra lineal')), /Devuelto el.*Tu devolución está registrada, pero no hay detalles del cierre disponibles/)
+    assert.doesNotMatch(text(byName('Álgebra lineal')), /Sin consecuencias|Sin recompensa|persistid/)
+    assert.match(text(byName('Cálculo diferencial')), /Fecha de devolución no disponible.*no se muestra la fecha de devolución ni el detalle del cierre/)
+    assert.doesNotMatch(text(byName('Física universitaria')), /cierre|consecuencias|recompensa/i)
+    assert.match(text(byName('Historia de Perú')), /Hay una devolución registrada, pero el préstamo aún figura en curso/)
+  } finally { app.unmount(); await flush() }
+})
+
+test('historial personal: conserva efectos y evidencias reales del cierre sin mostrar datos técnicos ni inferir efectos ausentes', async () => {
+  const internalId = 'a1000000-0000-4000-8000-000000000501'
+  const externalFolio = '12345678-1234-1234-1234-123456789abc'
+  const closed = closedLoan(activeLoan('with-effects'), { requestId, inspection: { parts: [], condition: 'SANO', evidenceIds: [internalId] } })
+  closed.copyId = 'c1'
+  closed.copy.id = 'c1'
+  closed.return.returnedAt = '2026-01-03T00:00:00Z'
+  closed.return.observation = `Devolución revisada. Acta externa ${externalFolio}`
+  closed.consequences = [{ violationId: 'violation-1', sanctionId: 'sanction-1', kind: 'LATE', severity: 'LEVE', ruleVersionId: 'rule-1', configuredPenaltyPoints: 3, effectivePenaltyTotal: 3, suspensionType: 'NINGUNA', suspensionDays: null, startsAt: closed.closure.effectiveAt, endsAt: null }]
+  closed.cancelledReservationIds = ['reservation-1']
+  mockFetch([closed], [{ id: 'r-cancelled', userId: session().user.id, copyId: 'c2', status: 'CANCELADA',
+    requestedAt: futureIso(-2), pickupDeadline: futureIso(-1), cancelledAt: futureIso(-2),
+    cancellationReason: `Adjunto acta externa ${externalFolio}`, configurationSnapshot: null, loanId: null }])
+  const app = await openPage()
+  try {
+    await flush(); await flush()
+    const card = find(app.root, 'article', 'Devuelto el')
+    assert.match(text(card), /Devuelto el/)
+    assert.equal(find(card, 'time').props.datetime, closed.return.returnedAt)
+    assert.ok(text(card).includes(`Observación: ${closed.return.observation}`))
+    assert.match(text(card), /Retraso: 3 puntos de descuento/)
+    assert.match(text(card), /Recompensa: 0.5 puntos de confianza/)
+    assert.match(text(card), /Evidencias de la devolución: 1/)
+    assert.match(text(card), /Reservas canceladas al cerrar: 1/)
+    assert.doesNotMatch(text(card), /violation-1|reservation-1|cierre integral persistido/)
+    assert.ok(!text(app.root).includes(internalId))
+    const cancellation = find(app.root, 'details', 'Motivo de cancelación')
+    assert.ok(text(cancellation).includes(`Adjunto acta externa ${externalFolio}`))
   } finally { app.unmount(); await flush() }
 })
 

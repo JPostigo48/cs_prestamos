@@ -29,7 +29,7 @@ async function wait(expression) {
   for (let i = 0; i < 80; i++) { if (await evaluate(expression)) return; await sleep(100) }
   throw new Error('No se cumplió: ' + expression)
 }
-const click = text => evaluate(`Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes(${JSON.stringify(text)})).click()`)
+const click = (text, scope = 'body') => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(scope + ' button')})).find(b => b.textContent.trim() === ${JSON.stringify(text)}).click()`)
 const fixture = {
   session: session('OPERADOR'), loan: activeLoan(), policy: returnPolicy(), result: closedLoan(activeLoan(), returnBody()),
   copy: { id: 'copy', recursoId: 'resource', codigoInventario: 'FIXTURE-COPY', estado: 'PRESTADO', condicionFisica: 'APTO', habilitado: true, recurso: { id: 'resource', nombre: 'Equipo histórico de prueba', categoriaId: 'category' } },
@@ -85,36 +85,41 @@ try {
       throw new Error('Petición no simulada: ' + path);
     };` })
   for (const width of [1440, 375]) {
+    const accessory = `document.querySelector('dialog[open] .accessories-checklist select')`
+    const severityGroup = legend => `Array.from(document.querySelectorAll('dialog[open] fieldset.severity-group')).find(group => group.querySelector('legend').textContent.trim() === ${JSON.stringify(legend)})`
+    const damage = severityGroup('Gravedad del daño'), missing = severityGroup('Gravedad de faltantes')
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
     await send('Page.navigate', { url: origin + '/app/loans' })
     await wait(`document.body.innerText.includes('Equipo histórico de prueba')`)
-    await click('Registrar devolución')
-    await wait(`!!document.querySelector('dialog[open] select')`)
+    await click('Registrar devolución', 'main')
+    await wait(`!!${accessory}`)
     assert.equal(await evaluate(`document.querySelector('dialog[open]').contains(document.activeElement)`), true)
     assert.equal(await evaluate(`Array.from(document.querySelectorAll('dialog input[type=radio]')).some(e => e.checked)`), false)
-    assert.equal(await evaluate(`document.querySelector('dialog select').value`), '')
+    assert.equal(await evaluate(`${accessory}.value`), '')
     const geometry = await evaluate(`({ global: document.documentElement.scrollWidth <= innerWidth, dialog: document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth, width: document.querySelector('dialog').getBoundingClientRect().width })`)
     assert.equal(geometry.global, true); assert.equal(geometry.dialog, true)
-    await evaluate(`const select = document.querySelector('dialog select'); select.value = 'false'; select.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('dialog input[value=DANADO]').click();`)
-    await wait(`document.querySelectorAll('dialog select').length === 3`)
-    await evaluate(`Array.from(document.querySelectorAll('dialog select')).slice(1).forEach((e, i) => { e.value = i ? 'GRAVE' : 'LEVE'; e.dispatchEvent(new Event('change', { bubbles: true })); }); const area = document.querySelector('dialog textarea'); area.value = 'Daño y cable faltante comprobados'; area.dispatchEvent(new Event('input', { bubbles: true }));`)
-    await wait(`!document.querySelector('dialog button.primary').disabled`)
-    await click('Confirmar devolución integral')
-    await wait(`document.querySelector('dialog').innerText.includes('Devolución real confirmada')`)
+    await evaluate(`{ const select = ${accessory}; select.value = 'false'; select.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('dialog[open] input[name=condition][value=DANADO]').click(); }`)
+    await wait(`document.querySelectorAll('dialog[open] select').length === 1 &&
+      document.querySelectorAll('dialog[open] fieldset.severity-group').length === 2 &&
+      ${damage}?.querySelectorAll('input[type=radio]').length === 3 && ${missing}?.querySelectorAll('input[type=radio]').length === 3`)
+    await evaluate(`{ ${damage}.querySelector('input[type=radio][value=LEVE]').click(); ${missing}.querySelector('input[type=radio][value=GRAVE]').click(); const area = document.querySelector('dialog[open] textarea[required]'); area.value = 'Daño y cable faltante comprobados'; area.dispatchEvent(new Event('input', { bubbles: true })); }`)
+    await wait(`!document.querySelector('dialog[open] button[type=submit]').disabled`)
+    await click('Confirmar devolución', 'dialog[open]')
+    await wait(`document.querySelector('dialog').innerText.includes('¡Devolución exitosa!')`)
     assert.equal(await evaluate(`document.activeElement.tagName`), 'H3')
     const writes = await evaluate(`fixtureCalls.filter(c => c.method === 'POST')`)
     assert.equal(writes.length, 1); assert.equal(JSON.parse(writes[0].body).inspection.damageSeverity, 'GRAVE')
     assert.equal('returnedAt' in JSON.parse(writes[0].body), false)
     assert.match(await evaluate(`document.querySelector('dialog').innerText`), /Retenido/)
-    await evaluate(`document.querySelector('dialog button[aria-label="Cerrar diálogo"]').click()`)
+    await click('Aceptar', 'dialog[open] footer')
     await wait(`!document.querySelector('dialog[open]')`)
     await send('Page.navigate', { url: origin + '/app/loans' })
     await wait(`document.body.innerText.includes('Equipo histórico de prueba')`)
-    await click('Cerrar por pérdida o robo')
-    await wait(`!!document.querySelector('dialog textarea')`)
-    await evaluate(`const area = document.querySelector('dialog textarea'); area.value = 'Pérdida confirmada por el titular'; area.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('dialog input[type=checkbox]').click();`)
+    await click('Cerrar por pérdida o robo', 'main')
+    await wait(`!!document.querySelector('dialog[open] textarea[required]')`)
+    await evaluate(`{ const type = document.querySelector('dialog[open] select:has(option[value=PERDIDA])'); type.value = 'PERDIDA'; type.dispatchEvent(new Event('change', { bubbles: true })); const area = document.querySelector('dialog[open] textarea[required]'); area.value = 'Pérdida confirmada por el titular'; area.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('dialog[open] input[type=checkbox][required]').click(); }`)
     await wait(`!document.querySelector('dialog button.primary').disabled`)
-    await click('Confirmar cierre por incidencia')
+    await click('Confirmar cierre por incidencia', 'dialog[open]')
     await wait(`document.querySelector('dialog').innerText.includes('Cierre por pérdida')`)
     assert.match(await evaluate(`document.querySelector('dialog').innerText`), /Sin recompensa/)
     const screenshot = await send('Page.captureScreenshot', { format: 'png' })

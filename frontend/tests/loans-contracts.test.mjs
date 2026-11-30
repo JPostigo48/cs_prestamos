@@ -18,6 +18,7 @@ const loan = { id: 'loan', userId: 'owner', copyId: 'copy', status: 'ACTIVO', st
 const capture = { id: 'capture', loanId: loan.id, actorId: 'operator', checkedAt: '2026-01-02T00:00:00Z', configurationSnapshot: snapshot, parts: [{ accessoryId: 'part', nombre: 'Cable histórico', received: false }] }
 const reservation = { id: 'reservation', userId: 'owner', copyId: 'copy', status: 'CONFIRMADA', requestedAt: '2026-01-01T00:00:00Z', pickupDeadline: '2099-01-01T00:00:00Z', configurationSnapshot: snapshot }
 const page = (items, total = items.length, number = 1, limit = 20) => ({ items, total, page: number, limit })
+const pageButton = (app, label) => findAll(app.root, n => n.tag === 'button' && n.props['aria-label'] === label)[0]
 beforeEach(() => { testEnvironment(); auth.saveSession(session('OPERADOR')) })
 
 test('F08: ID de artículo, filtros, paginación y acceso exclusivo de personal', async () => {
@@ -46,16 +47,16 @@ test('F08: historial montado pagina, filtra desde página 1 y permite reintentar
   }
   const app = mount(History, { resourceId: 'article' })
   try {
-    assert.equal(calls.length, 0)
-    await event(find(app.root, 'form'), 'submit')
+    await flush()
+    assert.equal(calls.length, 1)
     assert.ok(find(app.root, 'button', 'Volver a intentar'))
     await event(find(app.root, 'button', 'Volver a intentar'), 'click')
-    await event(find(app.root, 'button', 'Siguiente'), 'click')
+    await event(pageButton(app, 'Página siguiente'), 'click')
     assert.match(calls.at(-1), /page=2/)
     assert.match(text(app.root), /No hay préstamos/)
     await model(find(app.root, 'select'), 'FINALIZADO')
-    await event(find(app.root, 'form'), 'submit')
     assert.match(calls.at(-1), /page=1.*status=FINALIZADO/)
+    assert.equal(calls.length, 4)
   } finally { app.unmount() }
 })
 
@@ -109,7 +110,7 @@ test('F14: personal puede filtrar titular y ejemplar, respuesta debe respetar p�
   await assert.rejects(reservations.listReservations({ page: '2' }), e => e.status === 0)
 })
 
-test('F14: panel pagina sin perder filtro operativo y conserva lectura explícita', async () => {
+test('F14: panel carga automáticamente y pagina sin perder filtro operativo', async () => {
   const calls = []
   globalThis.fetch = async url => {
     calls.push(String(url))
@@ -119,13 +120,14 @@ test('F14: panel pagina sin perder filtro operativo y conserva lectura explícit
   }
   const app = mount(Reservations, { staff: true })
   try {
-    await flush(); assert.equal(calls.length, 0)
-    await event(find(app.root, 'button', 'Consultar / actualizar'), 'click')
-    await event(find(app.root, 'button', 'Siguiente'), 'click')
+    await flush(); assert.equal(calls.length, 1)
+    await event(pageButton(app, 'Página siguiente'), 'click')
     assert.match(calls.at(-1), /page=2/)
-    assert.equal(find(app.root, 'button', 'Siguiente').props.disabled, true)
-    await event(find(app.root, 'button', 'Anterior'), 'click')
+    assert.equal(pageButton(app, 'Página siguiente').props.disabled, true)
+    await event(pageButton(app, 'Página anterior'), 'click')
     assert.match(calls.at(-1), /page=1/)
     assert.equal(calls.length, 3)
+    await event(pageButton(app, 'Página siguiente'), 'click')
+    assert.match(calls.at(-1), /page=2&limit=20&status=CONFIRMADA/)
   } finally { app.unmount() }
 })

@@ -99,7 +99,7 @@ test('modal GET 503 visible con reintento, sin fallback ni POST', async () => {
   globalThis.fetch = async (_url, options) => { if (options.method === 'POST') posts++; return failed ? Response.json({ message: 'Migración pendiente' }, { status: 503 }) : Response.json(settings()) }
   const app = mount(Dialog, { copies, resourceName: 'Equipo' })
   try {
-    await flush(); assert.match(text(app.root), /Configuración no disponible/)
+    await flush(); assert.match(text(app.root), /No pudimos consultar el horario de reservas/)
     await model(find(app.root, 'select'), copies[0].id)
     await event(find(app.root, 'form'), 'submit'); assert.equal(posts, 0)
     failed = false; await event(find(app.root, 'button', 'Reintentar'), 'click')
@@ -118,7 +118,7 @@ test('modal POST incierto no se repite; advertencia y estado accesibles', async 
     await flush(); await model(find(app.root, 'select'), copies[0].id)
     await event(find(app.root, 'form'), 'submit'); await event(find(app.root, 'form'), 'submit')
     assert.equal(posts, 1)
-    assert.match(text(app.root), /No repitas; consulta tus reservas/)
+    assert.match(text(app.root), /No vuelvas a enviarla antes de verificar su estado/)
     assert.ok(findAll(app.root, n => n.props.role === 'status').length)
   } finally { app.unmount(); await flush() }
 })
@@ -192,12 +192,15 @@ test('ADMIN error 503 carga/retry y PATCH incierto requiere consulta antes de gu
   }
   const app = mount(Page)
   try {
-    await flush(); assert.match(text(app.root), /migración pendiente/)
+    await flush(); assert.match(text(app.root), /configuración de reservas no está disponible.*contacta con soporte/)
+    assert.doesNotMatch(text(app.root), /migración pendiente/)
     assert.equal(find(app.root, 'form'), undefined)
     loadFail = false; await event(find(app.root, 'button', 'Reintentar'), 'click')
     await model(input(app.root, 'number'), 50); await event(find(app.root, 'form'), 'submit')
     assert.doesNotMatch(text(app.root), /Configuración guardada/)
+    assert.match(text(app.root), /servicio de configuración de reservas no está disponible/)
     assert.match(text(app.root), /Guardado sin confirmar/)
+    assert.equal(find(app.root, 'button', 'Volver a cargar'), undefined)
     await event(find(app.root, 'form'), 'submit'); assert.equal(writes, 1)
     await event(find(app.root, 'button', 'Consultar configuración'), 'click')
     assert.equal(input(app.root, 'number').value, 30)

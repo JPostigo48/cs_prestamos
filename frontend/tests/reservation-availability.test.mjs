@@ -19,6 +19,7 @@ const loan = (status = 'ACTIVO', userId = owner) => ({ id: 'loan-open', copyId: 
   startsAt: '2020-01-01T10:00:00Z', endsAt: '2020-01-01T12:00:00Z', configurationSnapshot: null, returnChecklist: null, return: null })
 const settings = { pickupWaitMinutes: 30, weeklySchedule: null, version: 1, updatedAt: '2026-11-04T00:00:00Z',
   timeZone: 'America/Lima', scheduleStatus: 'UNCONFIGURED', pickupWindowPolicy: 'FULL_WINDOW_WITHIN_INTERVAL', warning: 'Horario sin configurar.' }
+const capacityError = operation => Response.json({ code: 'SCHEMA_CAPABILITY_UNAVAILABLE', operation, message: 'Diagnóstico SQL interno' }, { status: 503 })
 
 async function openDetail(state = {}, role = 'USUARIO', userType = 'ESTUDIANTE') {
   testEnvironment()
@@ -48,8 +49,12 @@ async function openDetail(state = {}, role = 'USUARIO', userType = 'ESTUDIANTE')
     }
     if (url.includes('/loans/resource/')) return Response.json({ items: [], total: 0, page: 1, limit: 20 })
     if (url.endsWith('/accessories')) return Response.json({ items: [] })
-    if (url.endsWith('/copies')) return Response.json(state.noCopies ? [] : [copy])
-    return Response.json(resource)
+    if (url.endsWith('/copies')) {
+      if (state.waitForCopies) await state.waitForCopies
+      if (state.copiesFailure) return capacityError('inventory.resourceCopies')
+      return Response.json(state.noCopies ? [] : [copy])
+    }
+    return state.stockFailure ? capacityError('inventory.resourceDetail') : Response.json(resource)
   }
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/app/catalog/:resourceId', component: { render: () => null } },
@@ -97,11 +102,11 @@ for (const state of [{ reservationFailure: true }, { loanFailure: true }, { loan
     const { app, button } = await openDetail(state)
     try {
       assert.equal(button().props.disabled, true)
-      assert.match(text(app.root), /No pudimos comprobar tus operaciones/)
+      assert.match(text(app.root), /No pudimos comprobar tus reservas y préstamos/)
       state.reservationFailure = false
       state.loanFailure = false
       state.loans = []
-      await event(find(app.root, 'button', 'Actualizar disponibilidad'), 'click')
+      await event(find(app.root, 'button', 'Reintentar consulta de reservas y préstamos'), 'click')
       await flush()
       assert.equal(button().props.disabled, false)
     } finally { app.unmount() }
@@ -122,6 +127,7 @@ test('permanece bloqueado mientras carga y revalida antes de abrir el modal', as
     assert.equal(button().props.disabled, true)
     assert.equal(find(app.root, 'dialog'), undefined)
     state.reserved = false
+    window.dispatchEvent(new Event('blur'))
     window.dispatchEvent(new Event('focus'))
     await flush()
     assert.equal(button().props.disabled, false)
@@ -141,9 +147,112 @@ test('confirmar una reserva actualiza el bloqueo sin abandonar la página', asyn
     assert.equal(calls.filter(call => call.options.method === 'POST').length, 1)
     assert.equal(state.reserved, true)
     assert.equal(button().props.disabled, true)
-    await event(findAll(dialog, node => node.tag === 'button' && text(node) === 'Cerrar')[0], 'click')
+    assert.equal(calls.filter(call => call.url.endsWith('/copies')).length, 1)
+    await event(findAll(dialog, node => node.tag === 'button' && node.props['aria-label'] === 'Cerrar diálogo')[0], 'click')
     await flush()
     assert.equal(button().props.disabled, true)
+    assert.equal(calls.filter(call => call.url.endsWith('/copies')).length, 2)
+    assert.equal(calls.filter(call => call.url.endsWith('/resources/resource')).length, 2)
+  } finally { app.unmount() }
+})
+
+test('al volver a la ventana comprueba stock y ejemplares sin repetir una lectura en vuelo; un fallo permite reintentar', async () => {
+  const state = {}
+  const { app, calls, button } = await openDetail(state)
+  let release
+  try {
+    assert.equal(button().props.disabled, false)
+    state.waitForCopies = new Promise(resolve => { release = resolve })
+    state.copiesFailure = true
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    assert.equal(calls.filter(call => call.url.endsWith('/copies')).length, 2)
+    assert.equal(calls.filter(call => call.url.endsWith('/resources/resource')).length, 2)
+    assert.equal(button().props.disabled, true)
+    release()
+    await flush()
+    assert.equal(button().props.disabled, true)
+    assert.match(text(app.root), /Los ejemplares de este recurso no se pueden consultar/)
+    assert.doesNotMatch(text(app.root), /SCHEMA_CAPABILITY|inventory\.resourceCopies|Diagnóstico SQL/)
+    state.copiesFailure = false
+    await event(find(app.root, 'button', 'Volver a intentar'), 'click')
+    assert.equal(button().props.disabled, false)
+    assert.equal(calls.filter(call => call.url.endsWith('/copies')).length, 3)
+    assert.equal(find(app.root, 'button', 'Actualizar disponibilidad'), undefined)
+  } finally { release?.(); app.unmount() }
+})
+
+test('503 de stock al volver: historial intacto, reserva bloqueada y reintento solo de disponibilidad', async () => {
+  const state = {}
+  const { app, calls, button } = await openDetail(state, 'OPERADOR')
+  const reads = suffix => calls.filter(({ url }) => url.includes(suffix)).length
+  try {
+    assert.equal(button().props.disabled, false)
+    state.stockFailure = true
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    assert.match(text(app.root), /La disponibilidad del recurso no se puede comprobar/)
+    assert.doesNotMatch(text(app.root), /SCHEMA_CAPABILITY|inventory\.resourceDetail|Diagnóstico SQL/)
+    assert.equal(button().props.disabled, true)
+    assert.equal(reads('/loans/resource/'), 1)
+    state.stockFailure = false
+    await event(find(app.root, 'button', 'Volver a intentar'), 'click')
+    assert.equal(button().props.disabled, false)
+    assert.equal(calls.filter(({ url }) => url.endsWith('/resources/resource')).length, 3)
+    assert.equal(reads('/copies'), 2)
+    assert.equal(reads('/loans/resource/'), 1)
+    assert.ok(calls.every(({ options }) => (options.method ?? 'GET') === 'GET'))
+  } finally { app.unmount() }
+})
+
+test('volver a una pestaña visible revalida una vez aunque también se recupere el foco', async () => {
+  const { app, calls } = await openDetail()
+  const reads = () => calls.filter(call => call.url.endsWith('/copies')).length
+  try {
+    document.hidden = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    assert.equal(reads(), 1)
+
+    document.hidden = false
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    assert.equal(reads(), 2)
+    assert.equal(calls.filter(call => call.url.endsWith('/resources/resource')).length, 2)
+    assert.equal(calls.filter(call => call.url.includes('/loans/reservations?')).length, 2)
+    assert.ok(calls.every(call => (call.options.method ?? 'GET') === 'GET'))
+  } finally { delete document.hidden; app.unmount() }
+})
+
+test('volver con el diálogo abierto mantiene sus ejemplares y comprueba stock al cerrar sin enviar', async () => {
+  const state = {}
+  const { app, calls, button } = await openDetail(state)
+  const reads = () => calls.filter(call => call.url.endsWith('/copies')).length
+  try {
+    await event(button(), 'click')
+    const dialog = find(app.root, 'dialog')
+    assert.ok(dialog)
+    state.noCopies = true
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    assert.equal(reads(), 1)
+    assert.ok(find(app.root, 'dialog'))
+    assert.match(text(dialog), /C-1/)
+
+    await event(findAll(dialog, node => node.tag === 'button' && (node.props['aria-label'] === 'Cerrar' || text(node) === 'Cerrar'))[0], 'click')
+    await flush()
+    assert.equal(find(app.root, 'dialog'), undefined)
+    assert.equal(reads(), 2)
+    assert.equal(calls.filter(call => call.url.endsWith('/resources/resource')).length, 2)
+    assert.equal(button().props.disabled, true)
+    assert.ok(calls.every(call => (call.options.method ?? 'GET') === 'GET'))
   } finally { app.unmount() }
 })
 

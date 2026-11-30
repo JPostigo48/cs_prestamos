@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { ApiError } from '../../shared/api/client'
-import { errorMessage } from '../../shared/composables/useRemote'
+import { operationError } from './operation-presentation'
 import { getPendingClosure, hasPendingReturn, reconcileClosure, returnLoan, closeIncident, type Loan } from './api/loans-api'
 import { uncertainReturn, type ClosureInput } from './return-policy'
 
@@ -20,9 +20,11 @@ export function useLoanClosure(id: string, changed: () => void) {
       pending.value = getPendingClosure(id)
       reconciled.value = false
       error.value = cause instanceof ApiError && cause.status === 503
-        ? errorMessage(cause) + ' Cierre integral temporalmente no disponible. Se conservan la intención, el cuerpo y la clave; no se utilizará una devolución básica alternativa.'
+        ? ('kind' in body
+          ? 'El cierre por incidencia no está disponible temporalmente. Se conservan los datos enviados; consulta el cierre antes de reintentar.'
+          : 'Cierre integral temporalmente no disponible. Se conservan los datos enviados; no se utilizará una devolución básica alternativa.')
         : uncertainReturn(cause instanceof ApiError ? cause.status : undefined)
-        ? 'Resultado incierto. Se conservan la clave y el cuerpo; consulta el cierre antes de reintentar.' : errorMessage(cause)
+        ? 'Resultado incierto. Se conservan los datos enviados; consulta el cierre antes de reintentar.' : operationError(cause)
       if (locked.value && uncertainReturn(cause instanceof ApiError ? cause.status : undefined)) {
         try {
           result.value = await reconcileClosure(id)
@@ -39,8 +41,8 @@ export function useLoanClosure(id: string, changed: () => void) {
       result.value = await reconcileClosure(id)
       reconciled.value = true
       if (result.value) { locked.value = false; pending.value = null; changed() }
-      else notice.value = 'No se confirmó el cierre de esta operación. Una lectura activa no demuestra que falló; solo puede reintentarse el cuerpo original con su misma clave.'
-    } catch (cause) { error.value = errorMessage(cause) }
+      else notice.value = 'El cierre aún no está confirmado. Que el préstamo siga activo no significa que el cierre haya fallado. Solo puedes reintentar la misma operación.'
+    } catch (cause) { error.value = operationError(cause) }
     finally { busy.value = false }
   }
   async function retry() { if (pending.value && reconciled.value) await send(pending.value) }

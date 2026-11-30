@@ -93,30 +93,28 @@ test('R1: editar un ID invalida también recuperaciones aún no consumidas', asy
   assert.equal((await inventory.saveResource(null, body)).id, 'new-unconsumed-A')
 })
 
-test('R2: pestañas controlan el DOM estable y conservan lectura de reservas pendiente sin GET automáticos', async () => {
+test('R2: entregas solo se montan al entrar, revalidan al volver y descartan lectura anterior', async () => {
   const component = await loadComponent('modules/loans/pages/LoanOperationsPage')
   const pending = deferred(); let reads = 0
   globalThis.fetch = async url => {
-    if (url.includes('/reservations')) { reads++; return pending.promise }
+    if (url.includes('/reservations')) { reads++; return reads === 1 ? pending.promise : Response.json({ items: [], total: 0, page: 1, limit: 20 }) }
     return Response.json([])
   }
   const mounted = mount(component)
   try {
     await flush()
-    const wrapper = findAll(mounted.root, n => n.props['data-reservations-panel'] !== undefined)[0]
-    assert.equal(wrapper.style.display, 'none'); assert.equal(reads, 0)
+    assert.equal(findAll(mounted.root, n => n.props['data-reservations-panel'] !== undefined).length, 0); assert.equal(reads, 0)
     await event(find(mounted.root, 'button', 'Entregas de reservas'), 'click')
-    assert.notEqual(wrapper.style.display, 'none'); assert.equal(reads, 0)
-    const reading = event(find(wrapper, 'button', 'Consultar / actualizar reservas'), 'click')
     await flush(); assert.equal(reads, 1)
     await event(find(mounted.root, 'button', 'En mora'), 'click')
-    assert.equal(wrapper.style.display, 'none')
+    assert.equal(findAll(mounted.root, n => n.props['data-reservations-panel'] !== undefined).length, 0)
     await event(find(mounted.root, 'button', 'Entregas de reservas'), 'click')
-    assert.equal(find(wrapper, 'button', 'Consultar / actualizar reservas').props.disabled, true)
-    pending.resolve(Response.json({ items: [], total: 0, page: 1, limit: 20 })); await reading; await flush()
-    assert.match(text(wrapper), /No hay reservas/); assert.equal(reads, 1)
+    await flush(); assert.equal(reads, 2)
+    pending.resolve(Response.json({ items: [], total: 0, page: 1, limit: 20 })); await flush()
+    const wrapper = findAll(mounted.root, n => n.props['data-reservations-panel'] !== undefined)[0]
+    assert.match(text(wrapper), /No hay reservas/); assert.equal(reads, 2)
     await event(find(mounted.root, 'button', 'Activos'), 'click')
-    assert.equal(wrapper.style.display, 'none')
+    assert.equal(findAll(mounted.root, n => n.props['data-reservations-panel'] !== undefined).length, 0)
   } finally { mounted.unmount(); await flush() }
 })
 
@@ -129,7 +127,7 @@ for (const available of [1, 0]) test(`R3: detalle con ${available} disponible y 
   const mounted = mount(component, {}, [router])
   try {
     await flush(); await flush()
-    assert.match(text(mounted.root).replace(/\s+/g, ' '), new RegExp(`${available} disponible${available === 1 ? '' : 's'} de ${copies.length} ejemplares totales`))
+    assert.match(text(mounted.root).replace(/\s+/g, ' '), available ? /1 ejemplar disponible · 2 ejemplares en inventario/ : /0 ejemplares disponibles · 1 ejemplar en inventario/)
     const reserve = find(mounted.root, 'button', 'Reservar ejemplar')
     assert.equal(reserve.props.disabled, !available)
     if (available) {
@@ -148,35 +146,78 @@ test('R3: inventario agregado incompleto no anuncia total exacto ni consulta cop
   const mounted = mount(component, { management: true }, [router])
   try {
     await flush(); await flush()
-    assert.match(text(find(mounted.root, 'table')), /Total de ejemplares desconocido/)
+    assert.match(text(find(mounted.root, 'table')), /Total en inventario sin verificar/)
     assert.doesNotMatch(text(find(mounted.root, 'table')), /disponibles de 0/)
     assert.equal(calls.some(url => url.endsWith('/copies')), false)
   } finally { mounted.unmount(); await flush() }
 })
 
-test('I7: inicio conserva estados independientes, sanción activa antes de categorías y una sola búsqueda en cabecera', async () => {
+test('I7: inicio conserva estado y catálogo en Inicio, historiales solo en Personal y perfil compartido', async () => {
   const component = await loadComponent('modules/users/pages/StudentAppPage')
+  const layout = await loadComponent('shared/layouts/AppLayout')
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/app', component, meta: { institutionalTitle: 'Panel institucional' } }, { path: '/app/personal', component, props: { personalOnly: true } }, { path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/app'); await router.isReady()
+  const owner = `/api/users/${session().user.id}`
+  const sanctionId = '11111111-1111-4111-8111-111111111112'
   let profileCalls = 0
+  const calls = []
   globalThis.fetch = async url => {
-    if (url.endsWith('/trust')) return Response.json({ percentage: 90, level: 'CONFIABLE' })
-    if (url.endsWith('/loan-eligibility')) return Response.json({ enabled: false, reasons: ['SANCION_ACTIVA'] })
-    if (url.endsWith('/sanctions')) return Response.json([{ id: 's-final', status: 'ACTIVA', startsAt: new Date().toISOString(), endsAt: null }])
-    if (url.endsWith('/history') || url.endsWith('/availability')) return Response.json([])
-    if (url.endsWith('/categories')) return Response.json([category])
-    profileCalls++; return profileCalls === 1 ? Response.json(null, { status: 503 }) : Response.json({ name: 'Persona recuperada', userType: 'ESTUDIANTE' })
+    const { pathname, searchParams } = new URL(url, 'https://offline.invalid')
+    calls.push(pathname)
+    if (pathname === `${owner}/trust`) return Response.json({ percentage: 90, level: 'CONFIABLE' })
+    if (pathname === `${owner}/loan-eligibility`) return Response.json({ userId: session().user.id, enabled: false, reasons: ['SANCION_ACTIVA'], suspension: { type: 'INDEFINIDA', endsAt: null, sanctions: [{ id: sanctionId, status: 'ACTIVA', suspensionType: 'INDEFINIDA' }] } })
+    if (pathname === `${owner}/sanctions`) return Response.json([{ id: sanctionId, status: 'ACTIVA', startsAt: new Date().toISOString(), endsAt: null }])
+    if (pathname === `/api/loans/user/${session().user.id}/history` || pathname === '/api/inventory/availability') return Response.json([])
+    if (pathname === '/api/inventory/categories' && searchParams.get('active') === 'true') return Response.json([category])
+    if (pathname === '/api/loans/reservations') return Response.json({ items: [], total: 0, page: 1, limit: 2 })
+    if (pathname === '/api/appeals' && searchParams.get('userId') === session().user.id) return Response.json({ items: [], total: 0, page: 1, limit: 20 })
+    if (pathname === owner) return ++profileCalls === 1 ? Response.json(null, { status: 503 }) : Response.json({ id: session().user.id, name: 'Persona recuperada', userType: 'ESTUDIANTE' })
+    return Response.json(null, { status: 404 })
   }
-  const mounted = mount(component)
+  const mounted = mount(layout, {}, [router])
   try {
     await flush(); await flush()
-    assert.match(text(mounted.root), /Préstamos no habilitados/)
+    assert.equal(profileCalls, 1)
+    assert.equal(find(mounted.root, 'details', 'Mi perfil'), undefined)
+    assert.match(text(mounted.root), /Suspensión indefinida/)
     assert.match(text(mounted.root), /90 %/)
     assert.match(text(mounted.root), /Confiable/)
-    assert.ok(text(mounted.root).indexOf('Sanción activa') < text(mounted.root).indexOf('Explorar catálogo'))
+    const headings = findAll(mounted.root, n => n.tag === 'h2').map(n => text(n).trim())
+    assert.deepEqual(headings, ['Mis reservas', 'Mis préstamos', 'Explorar catálogo'])
+    assert.ok(!calls.some(path => /sanctions|appeals/.test(path)))
+    assert.ok(find(mounted.root, 'p', 'Hola'))
+    assert.ok(find(mounted.root, 'a', category.nombre))
     assert.equal(findAll(mounted.root, n => n.tag === 'input' && n.props.type === 'search').length, 0)
-    await event(find(mounted.root, 'button', 'Volver a intentar'), 'click'); await flush()
-    assert.equal(text(find(mounted.root, 'h1')), 'Persona recuperada')
+    const trigger = findAll(mounted.root, n => n.props['aria-label'] === 'Mi perfil')[0]
+    await event(trigger, 'click', { currentTarget: trigger })
+    const dialog = find(mounted.root, 'dialog')
+    assert.match(text(dialog), /No pudimos consultar los datos de tu perfil/)
+    const retry = find(dialog, 'button', 'Reintentar')
+    await event(retry, 'click', { currentTarget: { closest: () => dialog } })
+    await event(dialog, 'cancel')
+    assert.deepEqual(findAll(mounted.root, n => n.tag === 'h1').map(text), ['Panel institucional'])
+    assert.equal(text(findAll(mounted.root, n => n.props.class === 'student-name')[0]), 'Hola, Persona')
+    assert.match(text(find(mounted.root, 'header')), /Persona recuperada/)
     assert.equal(profileCalls, 2)
-    assert.ok(find(mounted.root, 'details', 'no indica el estado de la cuenta'))
+    assert.equal(find(mounted.root, 'details', 'Suspensión indefinida'), undefined)
+    const help = findAll(mounted.root, n => n.props['aria-label'] === '¿Cómo se calcula? Habilitación para préstamos')[0]
+    await event(help, 'click')
+    const eligibilityDialog = find(mounted.root, 'dialog', 'Estado de habilitación para préstamos')
+    assert.match(text(eligibilityDialog), /No indica el estado de tu cuenta de acceso/)
+    await event(eligibilityDialog, 'cancel')
+    const beforePersonal = calls.length
+    await router.push('/app/personal'); await flush(); await flush()
+    assert.ok(find(mounted.root, 'h2', 'Historial de sanciones'))
+    assert.ok(find(mounted.root, 'h2', 'Estado de mis apelaciones'))
+    assert.equal(find(mounted.root, 'h2', 'Explorar catálogo'), undefined)
+    assert.ok(calls.slice(beforePersonal).includes(`${owner}/sanctions`))
+    assert.ok(calls.slice(beforePersonal).includes('/api/appeals'))
+    assert.ok(calls.slice(beforePersonal).every(path => /sanctions|appeals/.test(path)))
+    assert.equal(profileCalls, 2)
+    const beforeHome = calls.length
+    await router.push('/app'); await flush(); await flush()
+    assert.ok(find(mounted.root, 'h2', 'Explorar catálogo'))
+    assert.ok(!calls.slice(beforeHome).some(path => /users|sanctions|appeals/.test(path)))
   } finally { mounted.unmount(); await flush() }
 })
 
@@ -186,7 +227,7 @@ test('REFLOW: layout añade estado contextual y lo limpia al desmontar; Más con
   try {
     assert.equal(document.body.classList.contains('real-app-active'), true)
     const nav = findAll(mounted.root, n => n.props.id === 'app-navigation')[0]
-    assert.equal(findAll(nav, n => n.tag === 'a').length, 7)
+    assert.equal(findAll(nav, n => n.tag === 'a').length, 11)
     const more = find(mounted.root, 'button', 'Más')
     assert.equal(more.props['aria-expanded'], false)
     await event(more, 'click')

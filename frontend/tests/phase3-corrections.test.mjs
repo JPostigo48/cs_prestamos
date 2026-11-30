@@ -1,10 +1,10 @@
 import test, { beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { effectScope } from 'vue'
+import { effectScope, h, provide } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { load, loadComponent, testEnvironment, session } from './helpers/modules.mjs'
 import { mount, flush, find, findAll, text, event, model } from './helpers/renderer.mjs'
-import { sanction as detailedSanction, rule, ruleId } from './helpers/trust-fixtures.mjs'
+import { appeal, sanction as detailedSanction, rule, ruleId, userId as studentOwner } from './helpers/trust-fixtures.mjs'
 import { activeLoan, returnPolicy, returnBody, closedLoan, requestId, partId } from './helpers/loan-closure-fixtures.mjs'
 import { compatibility, inventoryCopy, inventoryResource } from './helpers/inventory-compatibility-fixtures.mjs'
 
@@ -20,6 +20,7 @@ const policy = await load('modules/loans/return-policy')
 const trustContracts = await load('modules/trust/api/trust-contracts')
 const trust = await load('modules/trust/api/trust-api')
 const { useRemote } = await load('shared/composables/useRemote')
+const { ownProfileKey } = await load('modules/users/own-profile')
 const account = id => ({ ...session(), accessToken: 'offline-' + id, user: { ...session().user, id } })
 beforeEach(() => { testEnvironment(); auth.saveSession(account('owner')); client.onUnauthorized(() => auth.clearSession()) })
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
@@ -138,13 +139,14 @@ test('I4: montaje POST confirmado + F14 404 + confirmación humana cancela ID/ow
     await model(findAll(mounted.root, n => n.tag === 'input' && n.props.type === 'date')[0], limaParts(Date.parse(future)).date)
     await model(findAll(mounted.root, n => n.tag === 'input' && n.props.type === 'time')[0], limaParts(Date.parse(future)).time)
     await event(find(mounted.root, 'form'), 'submit')
-    assert.match(text(mounted.root), /i4-reservation-real/)
+    assert.match(text(mounted.root), /Reserva confirmada.*Ejemplar REAL.*Recoger antes de/s)
+    assert.doesNotMatch(text(mounted.root), /i4-reservation-real|Titular: owner/)
     await assert.rejects(reservations.listReservations({ userId: 'owner' }), e => e.status === 404)
     await event(find(mounted.root, 'button', 'Cancelar esta reserva'), 'click')
-    assert.equal(find(mounted.root, 'button', 'Confirmar cancelación').props.disabled, true)
-    await model(findAll(mounted.root, n => n.tag === 'input' && n.props.type === 'checkbox')[0], true)
-    await event(find(mounted.root, 'button', 'Confirmar cancelación'), 'click')
-    assert.match(text(mounted.root), /Cancelación confirmada/)
+    assert.match(text(mounted.root), /¿Cancelar tu reserva\?/)
+    assert.equal(calls.filter(c => c[1] === 'DELETE').length, 0)
+    await event(find(mounted.root, 'button', 'Cancelar reserva'), 'click')
+    assert.match(text(mounted.root), /Reserva cancelada/)
     assert.equal(calls.filter(c => c[1] === 'DELETE').length, 1)
   } finally { mounted.unmount(); await flush() }
 })
@@ -168,7 +170,7 @@ test('I6: ida y retorno con categoría/disponibilidad/página en ambos orígenes
     const detail = query.resourceDestination('r1', filters, management)
     assert.equal(detail.path, '/app/catalog/r1')
     const back = query.catalogDestination(detail.query, detail.query.origin === 'management')
-    assert.equal(back.path, management ? '/app/admin/catalog' : '/app/catalog')
+    assert.equal(back.path, management ? '/app/admin/inventory' : '/app/catalog')
     assert.deepEqual(back.query, { categoryId: filters.categoryId, available: 'false', page: '4', search: 'audio', limit: '10' })
   }
   assert.equal(query.catalogDestination({ origin: '//evil.invalid' }).path, '/app/catalog')
@@ -222,60 +224,118 @@ test('I9: confirma únicamente suspensión activa/programada con periodo exacto 
 async function routerAt(path = '/app') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/app', component: { render: () => null } },
+    { path: '/app/personal', component: { render: () => null } },
     { path: '/app/catalog', component: { render: () => null } },
     { path: '/app/catalog/:resourceId', component: { render: () => null } },
     { path: '/app/admin/catalog', component: { render: () => null } },
+    { path: '/app/admin/inventory', component: { render: () => null } },
+    { path: '/app/admin/inventory/categories', component: { render: () => null } },
+    { path: '/app/history', component: { render: () => null } },
     { path: '/app/reservations', component: { render: () => null } },
   ] })
   await router.push(path); await router.isReady(); return router
 }
 const sanction = id => ({ id, status: 'ACTIVA', startsAt: new Date(Date.now() - 60000).toISOString(), endsAt: null, previousTrust: 100, resultingTrust: 95, violationId: 'v1', ruleId: 'rule' })
-function studentReads(sanctionId, onAppeal) {
+function mountStudent(component, router, personalOnly = false) {
+  return mount({ setup() {
+    provide(ownProfileKey, useRemote(signal => student.getUser(studentOwner, signal)))
+    return () => h(component, { personalOnly })
+  } }, {}, [router])
+}
+function studentReads(sanctionId, onAppeal, listedAppeals = () => [], reads = []) {
+  auth.saveSession(account(studentOwner))
   globalThis.fetch = async (url, options) => {
     if (options.method === 'POST') return onAppeal(url, options)
-    if (url.endsWith('/sanctions')) return Response.json([sanction(sanctionId)])
-    if (url.endsWith('/history')) return Response.json([{ id: 'loan', copyId: 'copy', status: 'ACTIVO', startsAt: new Date(Date.now() - 1000).toISOString(), endsAt: new Date(Date.now() + 60000).toISOString() }])
-    if (url.endsWith('/categories')) return Response.json([{ id: 'cat', nombre: 'Cámaras', resourceCount: 5 }])
-    if (url.endsWith('/availability')) return Response.json([{ id: 'resource', categoriaId: 'cat', availableCopies: 2 }])
-    if (url.includes('/copies/')) return Response.json({ id: 'copy', condicionFisica: 'APTO', habilitado: true, codigoInventario: 'C-REAL', recurso: { id: 'resource', nombre: 'Cámara real' } })
-    return Response.json({ id: 'owner', name: 'Nombre real', enabled: true, percentage: 95, level: 'CONFIABLE' })
+    const { pathname, searchParams } = new URL(url, 'https://offline.invalid')
+    reads.push(pathname)
+    if (pathname === `/api/users/${studentOwner}/sanctions`) return Response.json([sanction(sanctionId)])
+    if (pathname === `/api/loans/user/${studentOwner}/history`) {
+      const dates = { startsAt: new Date(Date.now() - 1000).toISOString(), endsAt: new Date(Date.now() + 60000).toISOString() }
+      return Response.json([
+        { ...dates, id: 'loan', userId: studentOwner, copyId: 'copy', status: 'ACTIVO', return: null },
+        { ...dates, id: 'loan-planned', userId: studentOwner, copyId: 'copy-planned', status: 'PLANIFICADO', return: null },
+      ])
+    }
+    if (pathname === '/api/loans/reservations') {
+      assert.equal(searchParams.get('userId'), studentOwner)
+      assert.equal(searchParams.get('status'), 'CONFIRMADA')
+      const item = { id: 'reserva-privada', userId: studentOwner, copyId: 'copy', status: 'CONFIRMADA', requestedAt: '2030-10-11T12:00:00Z', pickupDeadline: '2035-11-29T15:00:00Z', configurationSnapshot: null, loanId: null }
+      return Response.json({ items: [item], total: 1, page: 1, limit: 2 })
+    }
+    if (pathname === '/api/inventory/categories' && searchParams.get('active') === 'true') return Response.json([{ id: 'cat', nombre: 'Cámaras', resourceCount: 5 }])
+    if (pathname === '/api/inventory/availability') return Response.json([{ id: 'resource', categoriaId: 'cat', availableCopies: 2 }])
+    if (pathname.startsWith('/api/inventory/copies/')) {
+      const id = pathname.split('/').at(-1)
+      return Response.json(inventoryCopy(true, { id, recursoId: 'resource', codigoInventario: id === 'copy' ? 'C-REAL' : 'C-PLAN', recurso: { id: 'resource', nombre: 'Cámara real', categoriaId: 'cat' } }))
+    }
+    if (pathname === '/api/appeals' && searchParams.get('userId') === studentOwner) {
+      const items = listedAppeals()
+      return Response.json({ items, total: items.length, page: 1, limit: 20 })
+    }
+    if (pathname === `/api/users/${studentOwner}/loan-eligibility`) return Response.json({ enabled: true, reasons: [] })
+    if (pathname === `/api/users/${studentOwner}/trust`) return Response.json({ percentage: 95, level: 'CONFIABLE' })
+    if (pathname === `/api/users/${studentOwner}`) return Response.json({ id: studentOwner, name: 'Nombre real', userType: 'ESTUDIANTE', institutionalId: 'I-REAL' })
+    return Response.json(null, { status: 404 })
   }
 }
 test('I2: montaje conserva texto ante incertidumbre y no muestra éxito ni permite duplicar', async () => {
-  const component = await loadComponent('modules/users/pages/StudentAppPage'), router = await routerAt()
+  const component = await loadComponent('modules/users/pages/StudentAppPage'), router = await routerAt('/app/personal')
   let calls = 0
   studentReads('i2-mounted-unknown', async () => { calls++; throw new TypeError('offline') })
-  const mounted = mount(component, {}, [router])
+  const mounted = mountStudent(component, router, true)
   try {
     await flush(); await flush()
+    assert.ok(find(mounted.root, 'p', 'No tienes apelaciones registradas.'))
     await event(find(mounted.root, 'button', 'Apelar sanción'), 'click')
     await model(find(mounted.root, 'textarea'), 'Mi fundamento sin perder')
     await event(findAll(mounted.root, n => n.tag === 'form').at(-1), 'submit')
     assert.equal(find(mounted.root, 'textarea').value, 'Mi fundamento sin perder')
     assert.equal(find(mounted.root, 'button', 'Enviar apelación').props.disabled, true)
-    assert.doesNotMatch(text(mounted.root), /confirmada como PENDIENTE/)
+    assert.match(text(find(mounted.root, 'dialog')), /No se confirmó el envío de la apelación/)
+    assert.match(text(find(mounted.root, 'dialog')), /El envío está pendiente de verificar/)
+    assert.doesNotMatch(text(mounted.root), /Apelación enviada/)
     await event(findAll(mounted.root, n => n.tag === 'form').at(-1), 'submit')
     assert.equal(calls, 1)
     await event(find(mounted.root, 'button', 'Cancelar'), 'click')
     await event(find(mounted.root, 'button', 'Ver motivo del envío pendiente'), 'click')
     assert.equal(find(mounted.root, 'textarea').value, 'Mi fundamento sin perder')
     assert.equal(find(mounted.root, 'button', 'Enviar apelación').props.disabled, true)
+    await event(find(find(mounted.root, 'dialog'), 'form'), 'submit')
+    assert.equal(calls, 1)
   } finally { mounted.unmount(); await flush() }
 })
-test('I2: montaje muestra ID confirmado y deshabilita reapelación al remontar', async () => {
-  const component = await loadComponent('modules/users/pages/StudentAppPage'), router = await routerAt()
-  studentReads('i2-mounted-confirmed', async () => Response.json({ id: 'appeal-mounted-real', userId: 'owner', sanctionId: 'i2-mounted-confirmed', status: 'PENDIENTE' }))
-  let mounted = mount(component, {}, [router])
+test('I2: montaje confirma apelación sin mostrar su ID y deshabilita reapelación al remontar', async () => {
+  const component = await loadComponent('modules/users/pages/StudentAppPage'), router = await routerAt('/app/personal')
+  const confirmation = { id: '84000000-0000-4000-8000-000000000201', userId: studentOwner, sanctionId: '84000000-0000-4000-8000-000000000202', status: 'PENDIENTE' }
+  const calls = []
+  const reads = []
+  studentReads(confirmation.sanctionId, async (url, options) => {
+    calls.push([url, JSON.parse(options.body)])
+    return Response.json(confirmation)
+  }, () => calls.length ? [appeal({ ...confirmation, reason: 'Revisión real' })] : [], reads)
+  let mounted = mountStudent(component, router, true)
   try {
     await flush(); await flush()
     await event(find(mounted.root, 'button', 'Apelar sanción'), 'click')
     await model(find(mounted.root, 'textarea'), 'Revisión real')
     await event(findAll(mounted.root, n => n.tag === 'form').at(-1), 'submit')
-    assert.match(text(mounted.root), /appeal-mounted-real/)
+    assert.match(text(mounted.root), /Apelación enviada\. Pendiente de revisión\./)
+    assert.ok(!text(mounted.root).includes(confirmation.id))
+    assert.deepEqual(student.confirmedAppeal(confirmation.sanctionId), confirmation)
     assert.equal(find(mounted.root, 'button', 'Apelar sanción').props.disabled, true)
+    for (const endpoint of ['sanctions', 'trust', 'loan-eligibility']) {
+      assert.equal(reads.filter(path => path === `/api/users/${studentOwner}/${endpoint}`).length, 2)
+    }
+    assert.equal(reads.filter(path => path === '/api/appeals').length, 2)
+    assert.ok(reads.every(path => !/\/loans\/|\/inventory\//.test(path)))
     mounted.unmount(); await flush()
-    mounted = mount(component, {}, [router]); await flush(); await flush()
+    mounted = mountStudent(component, router, true); await flush(); await flush()
     assert.equal(find(mounted.root, 'button', 'Apelar sanción').props.disabled, true)
+    assert.ok(find(mounted.root, 'article', 'Revisión real'))
+    assert.ok(!text(mounted.root).includes(confirmation.id))
+    await event(find(mounted.root, 'button', 'Apelar sanción'), 'click')
+    assert.equal(find(mounted.root, 'dialog'), undefined)
+    assert.deepEqual(calls, [[`/api/sanctions/${confirmation.sanctionId}/appeals`, { reason: 'Revisión real' }]])
   } finally { mounted.unmount(); await flush() }
 })
 test('I5: diálogo muestra proyección histórica read-only y no envía fecha editable ni calculada', async () => {
@@ -293,9 +353,9 @@ test('I5: diálogo muestra proyección histórica read-only y no envía fecha ed
   const mounted = mount(component, { loan, copyLabel: 'Ejemplar real', compatibility: compatibility() })
   try {
     await flush()
-    assert.match(text(mounted.root), /Tardanza AUTOMÁTICA/)
-    assert.match(text(mounted.root), /Ya aplicada: LEVE/)
-    assert.match(text(mounted.root), /Proyectada al consultar: MODERADA/)
+    assert.match(text(mounted.root), /Puntualidad por confirmar/)
+    assert.match(text(mounted.root), /Penalización ya aplicada\s+Leve/)
+    assert.match(text(mounted.root), /Gravedad prevista\s+Moderada/)
     assert.equal(findAll(mounted.root, n => n.tag === 'input' && n.props.type === 'datetime-local').length, 0)
     await model(find(mounted.root, 'input'), 'SANO')
     await event(find(mounted.root, 'form'), 'submit')
@@ -323,7 +383,7 @@ test('I6: enlaces montados y router real conservan filtros al ir y volver en amb
   auth.saveSession({ ...account('owner'), user: { ...account('owner').user, role: 'ADMINISTRADOR' } })
   const Card = await loadComponent('modules/inventory/components/ResourceCard'), Detail = await loadComponent('modules/inventory/pages/ResourceDetailPage')
   for (const management of [false, true]) {
-    const origin = management ? '/app/admin/catalog' : '/app/catalog'
+    const origin = management ? '/app/admin/inventory' : '/app/catalog'
     const router = await routerAt(origin + '?categoryId=cat&available=false&page=3')
     let mounted = mount(Card, { resource: { id: 'r1', nombre: 'Recurso real' }, management }, [router])
     let href = find(mounted.root, 'a').props.href
@@ -334,7 +394,7 @@ test('I6: enlaces montados y router real conservan filtros al ir y volver en amb
     try {
       await flush()
       assert.ok(findAll(mounted.root, n => n.props.class === 'detail-columns').length)
-      assert.ok(findAll(mounted.root, n => n.tag === 'strong' && n.props.class === 'available-number').length)
+      assert.ok(findAll(mounted.root, n => n.tag === 'p' && n.props.class?.includes('availability-summary') && text(n).includes('1 ejemplar disponible')).length)
       const back = find(mounted.root, 'a', 'Volver')
       await router.push(back.props.href)
       assert.equal(router.currentRoute.value.path, origin)
@@ -342,17 +402,28 @@ test('I6: enlaces montados y router real conservan filtros al ir y volver en amb
     } finally { mounted.unmount(); await flush() }
   }
 })
-test('I7/I8: inicio montado tiene tabla de escritorio, tarjetas móviles, contador y disponibilidad distinta de recursos', async () => {
+test('I7/I8: Inicio muestra reservas y préstamos separados, fechas reales, y conserva la disponibilidad del catálogo', async () => {
   const component = await loadComponent('modules/users/pages/StudentAppPage'), router = await routerAt()
-  studentReads('i7-sanction', async () => { throw new Error('No mutar') })
-  const mounted = mount(component, {}, [router])
+  const reads = []
+  studentReads('i7-sanction', async () => { throw new Error('No mutar') }, () => [], reads)
+  const mounted = mountStudent(component, router)
   try {
     await flush(); await flush()
-    assert.match(text(mounted.root).replace(/\s+/g, ' '), /5 recursos registrados/)
-    assert.match(text(mounted.root).replace(/\s+/g, ' '), /2 ejemplares disponibles/)
-    assert.ok(find(mounted.root, 'table', 'Cámara real'))
-    assert.ok(findAll(mounted.root, n => n.tag === 'article' && n.props.class?.includes('mobile-only')).length)
-    assert.match(text(find(mounted.root, 'h2', 'Mis préstamos activos').parent), /1 activos/)
+    const contents = text(mounted.root).replace(/\s+/g, ' ')
+    assert.match(contents, /5 recursos registrados/)
+    assert.match(contents, /2 ejemplares disponibles/)
+    assert.match(contents, /Hola, Nombre/)
+    assert.doesNotMatch(contents, /Nombre real|C-PLAN|reserva-privada|Historial de sanciones/)
+    const reservations = find(mounted.root, 'h2', 'Mis reservas').parent.parent
+    const loans = find(mounted.root, 'h2', 'Mis préstamos').parent.parent
+    assert.match(text(reservations), /1\s+por recoger.*Cámara real.*C-REAL/s)
+    assert.equal(find(reservations, 'time').props.datetime, '2035-11-29T15:00:00Z')
+    assert.match(text(loans), /1\s+activo.*Cámara real.*C-REAL/s)
+    assert.ok(find(loans, 'time').props.datetime)
+    assert.equal(find(reservations, 'a', 'historial de reservas').props.href, '/app/history')
+    assert.equal(find(loans, 'a', 'préstamos programados').props.href, '/app/history')
+    assert.deepEqual(reads.filter(path => path.startsWith('/api/inventory/copies/')), ['/api/inventory/copies/copy'])
+    assert.ok(!reads.some(path => /sanctions|appeals/.test(path)))
   } finally { mounted.unmount(); await flush() }
 })
 test('I7: layout montado mantiene marca en sidebar y cabecera solamente sobre contenido', async () => {
@@ -367,27 +438,42 @@ test('I7: layout montado mantiene marca en sidebar y cabecera solamente sobre co
   } finally { mounted.unmount(); await flush() }
 })
 test('I7: inventario montado ofrece tabla desktop y tarjetas móviles con las mismas acciones reales', async () => {
-  const component = await loadComponent('modules/inventory/pages/CatalogPage'), router = await routerAt('/app/admin/catalog')
+  auth.saveSession({ ...account('owner'), user: { ...account('owner').user, role: 'ADMINISTRADOR' } })
+  const component = await loadComponent('modules/inventory/pages/CatalogPage'), router = await routerAt('/app/admin/inventory')
   globalThis.fetch = async url => Response.json(url.includes('/categories') ? [{ id: 'cat', nombre: 'Categoría real' }] : { data: [{ id: 'real', nombre: 'Recurso real', categoriaId: 'cat', availableCopies: 2, totalCopies: 3 }], total: 1, page: 1, limit: 20 })
   const mounted = mount(component, { management: true }, [router])
   try {
     await flush(); await flush()
     assert.ok(find(mounted.root, 'table', 'Recurso real'))
     assert.ok(findAll(mounted.root, n => n.tag === 'div' && n.props.class?.includes('mobile-only')).length)
-    assert.equal(findAll(mounted.root, n => n.tag === 'button' && text(n).includes('Editar artículo y ejemplares')).length, 2)
+    assert.equal(findAll(mounted.root, n => n.tag === 'button' && text(n).includes('Editar recurso y ejemplares')).length, 2)
     assert.equal(findAll(mounted.root, n => n.props.class === 'resource-picture').length, 0)
   } finally { mounted.unmount(); await flush() }
 })
 test('I7: usuarios montados conservan tabla desktop y tarjetas móviles sin inventar teléfono', async () => {
   const component = await loadComponent('modules/users/pages/UsersManagementPage')
-  globalThis.fetch = async () => Response.json({ items: [{ id: 'real', name: 'Persona real', institutionalId: 'I-REAL', userType: 'DOCENTE', hasCurrentAffiliation: true, trustPercentage: 98 }], total: 1 })
+  auth.saveSession(session('ADMINISTRADOR'))
+  const historyCalls = []
+  globalThis.fetch = async url => {
+    if (url.startsWith('/api/users?')) return Response.json({ items: [{ id: 'real', name: 'Persona real', institutionalId: 'I-REAL', userType: 'DOCENTE', hasCurrentAffiliation: true, trustPercentage: 98 }], total: 1, page: 1, limit: 20 })
+    historyCalls.push(url)
+    return Response.json([])
+  }
   const mounted = mount(component)
   try {
     await flush(); await flush()
-    assert.ok(find(mounted.root, 'table', 'Persona real'))
-    assert.ok(find(mounted.root, 'article', 'Persona real'))
-    assert.match(text(mounted.root), /teléfono no disponible/)
-    assert.equal(findAll(mounted.root, n => n.tag === 'button' && text(n).trim() === 'Historial').length, 2)
+    const rows = [find(mounted.root, 'table', 'Persona real'), find(mounted.root, 'article', 'Persona real')]
+    assert.deepEqual(historyCalls, [])
+    for (const row of rows) {
+      for (const value of [/I-REAL/, /DOCENTE/, /vigente/i, /98 %/]) assert.match(text(row), value)
+      assert.doesNotMatch(text(row), /teléfono/i)
+      await event(find(row, 'button', 'Historial'), 'click')
+      const dialog = find(mounted.root, 'dialog')
+      assert.match(text(dialog), /Historial de Usuario.*Persona real.*Sin préstamos registrados.*Sin sanciones registradas/s)
+      await event(find(dialog, 'button', 'Cerrar historial'), 'click')
+      assert.equal(find(mounted.root, 'dialog'), undefined)
+    }
+    assert.deepEqual(historyCalls, ['/api/loans/user/real/history', '/api/users/real/sanctions', '/api/loans/user/real/history', '/api/users/real/sanctions'])
   } finally { mounted.unmount(); await flush() }
 })
 test('I7: formulario montado alterna visibilidad accesible sin enviar ni alterar contraseña', async () => {

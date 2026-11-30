@@ -88,7 +88,7 @@ test('estructura del detalle: confirmar reserva no recarga/desmonta el diálogo'
   const updated = descriptor.scriptSetup.content.match(/function reservationUpdated\(\) \{([^}]+)\}/)?.[1]
   assert.ok(updated)
   assert.match(updated, /reservationChanged\.value = true/)
-  assert.match(updated, /refreshCurrentOperation\(\)/)
+  assert.match(updated, /currentOperation\.refresh\(\)/)
   assert.doesNotMatch(updated, /(?:resource|copies)\.refresh|reserving\.value\s*=/)
   assert.equal(event('close'), 'closeReservation')
   assert.match(descriptor.scriptSetup.content, /function closeReservation\(\)[\s\S]*reserving\.value = false[\s\S]*if \(reservationChanged\.value\)[\s\S]*copies\.refresh\(\)[\s\S]*resource\.refresh\(\)/)
