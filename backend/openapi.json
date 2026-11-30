@@ -9528,6 +9528,67 @@
           "resultingTrust"
         ]
       },
+      "EligibilitySuspensionReferenceDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVA",
+              "PROGRAMADA"
+            ]
+          },
+          "suspensionType": {
+            "type": "string",
+            "enum": [
+              "NINGUNA",
+              "TEMPORAL",
+              "INDEFINIDA"
+            ],
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "suspensionType"
+        ]
+      },
+      "EligibilitySuspensionResponseDto": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "NINGUNA",
+              "TEMPORAL",
+              "INDEFINIDA",
+              "NO_CONFIRMADA"
+            ]
+          },
+          "endsAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Fin exclusivo del tramo continuo desde la consulta; nulo si no hay fin confirmable."
+          },
+          "sanctions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EligibilitySuspensionReferenceDto"
+            }
+          }
+        },
+        "required": [
+          "type",
+          "endsAt",
+          "sanctions"
+        ]
+      },
       "LoanEligibilityResponseDto": {
         "type": "object",
         "properties": {
@@ -9575,6 +9636,9 @@
               "CONFIABLE",
               "EXCELENTE"
             ]
+          },
+          "suspension": {
+            "$ref": "#/components/schemas/EligibilitySuspensionResponseDto"
           }
         },
         "required": [
@@ -9586,7 +9650,8 @@
           "hasCurrentAffiliation",
           "activeSanctions",
           "trustPercentage",
-          "trustLevel"
+          "trustLevel",
+          "suspension"
         ]
       },
       "UpdateAffiliationStatusDto": {
