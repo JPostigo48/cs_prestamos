@@ -21,14 +21,22 @@ import {
   UserRepository,
   type ManagedUserData,
 } from '../../../domain/repositories/user.repository.js';
+import { projectEligibilitySuspension } from '../../../domain/eligibility-suspension.js';
+import { SuspensionType } from '../../../../rules/domain/entities/usage-rule.js';
 
 type QueryRuntime = Pick<
   ReturnType<PrismaService['client']['runtime']>,
   'query'
 >;
 
-import { effectiveSanctionStatus, isEffectiveActiveSanction } from '../../../../rules/domain/entities/sanction-schedule.js';
-export { effectiveSanctionStatus, isEffectiveActiveSanction } from '../../../../rules/domain/entities/sanction-schedule.js';
+import {
+  effectiveSanctionStatus,
+  isEffectiveActiveSanction,
+} from '../../../../rules/domain/entities/sanction-schedule.js';
+export {
+  effectiveSanctionStatus,
+  isEffectiveActiveSanction,
+} from '../../../../rules/domain/entities/sanction-schedule.js';
 
 @Injectable()
 export class PrismaUserRepository extends UserRepository {
@@ -371,10 +379,75 @@ export class PrismaUserRepository extends UserRepository {
   async getLoanEligibility(userId: string): Promise<LoanEligibility> {
     const user = await this.findById(userId);
     if (!user) throw new NotFoundException('Usuario no encontrado.');
-    const sanctions = await this.listSanctions(userId);
     const now = new Date();
-    const activeSanctions = sanctions.filter((sanction) =>
-      isEffectiveActiveSanction(sanction, now),
+    // Sólo candidatas pendientes; reutilizar estas filas para activeSanctions y la proyección.
+    const rows = await this.runtime().query(
+      this.prisma.sql.public.sanciones
+        .select(
+          'id',
+          'usuarioId',
+          'incumplimientoId',
+          'reglaId',
+          'versionReglaId',
+          'estado',
+          'fechaInicio',
+          'fechaFin',
+          'confianzaAnterior',
+          'confianzaPosterior',
+        )
+        .where((row, fns) => fns.eq(row.usuarioId, userId))
+        .where((row, fns) => fns.in(row.estado, ['ACTIVA', 'PROGRAMADA']))
+        .build(),
+    );
+    const sanctions: Sanction[] = rows.map((row) => ({
+      id: row.id,
+      userId: row.usuarioId,
+      violationId: row.incumplimientoId,
+      ruleId: row.reglaId,
+      ruleVersionId: row.versionReglaId,
+      status: row.estado,
+      startsAt: instantToDate(row.fechaInicio),
+      endsAt: nullableInstantToDate(row.fechaFin),
+      previousTrust: Number(row.confianzaAnterior),
+      resultingTrust: Number(row.confianzaPosterior),
+    }));
+    const activeSanctions = sanctions
+      .filter((sanction) => isEffectiveActiveSanction(sanction, now))
+      .map((sanction) => ({
+        ...sanction,
+        status: effectiveSanctionStatus(sanction, now),
+      }));
+    // La conectividad depende de intervalos, no del tipo: no leer versiones de
+    // sanciones futuras separadas por una brecha ni cuando no hay bloqueo actual.
+    const contributingIds = new Set(
+      projectEligibilitySuspension(sanctions, new Map(), now).sanctions.map(
+        (sanction) => sanction.id,
+      ),
+    );
+    const versionIds = [
+      ...new Set(
+        sanctions
+          .filter((sanction) => contributingIds.has(sanction.id))
+          .map((sanction) => sanction.ruleVersionId)
+          .filter((id): id is string => id !== null),
+      ),
+    ];
+    const versions = versionIds.length
+      ? await this.runtime().query(
+          this.prisma.sql.public.versiones_regla
+            .select('id', 'tipoSuspension')
+            .where((row, fns) => fns.in(row.id, versionIds))
+            .build(),
+        )
+      : [];
+    const historicalTypes = new Map<string, SuspensionType | null>(
+      versions.map((version) => [
+        version.id,
+        version.tipoSuspension === SuspensionType.TEMPORARY ||
+        version.tipoSuspension === SuspensionType.INDEFINITE
+          ? (version.tipoSuspension as SuspensionType)
+          : null,
+      ]),
     );
     const active = activeSanctions.length > 0;
     const reasons = [
@@ -392,6 +465,7 @@ export class PrismaUserRepository extends UserRepository {
       hasCurrentAffiliation: user.hasCurrentAffiliation,
       institutionalType: user.userType,
       activeSanctions,
+      suspension: projectEligibilitySuspension(sanctions, historicalTypes, now),
       trustPercentage: user.trustPercentage,
       trustLevel: deriveTrustLevel(user.trustPercentage),
     };

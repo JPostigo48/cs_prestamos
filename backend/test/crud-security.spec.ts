@@ -263,6 +263,29 @@ describe('CRUD controller permissions over HTTP, no DB', () => {
     });
   }
 
+  it('serializa el resumen aditivo de elegibilidad sin cambiar acceso propio/tercero', async () => {
+    const eligibility = {
+      userId: id, enabled: false, eligible: false, reasons: ['SANCION_ACTIVA'],
+      institutionalType: 'ESTUDIANTE', hasCurrentAffiliation: true,
+      trustPercentage: 75, trustLevel: 'EXCELENTE', activeSanctions: [],
+      suspension: { type: 'TEMPORAL', endsAt: new Date('2026-01-02T00:00:00Z'),
+        sanctions: [{ id: otherId, status: 'PROGRAMADA', suspensionType: 'TEMPORAL' }] },
+    };
+    reader.execute.mockResolvedValueOnce(eligibility);
+    const own = await request(app.getHttpServer()).get(`/users/${id}/loan-eligibility`)
+      .auth(AccessRole.USER, { type: 'bearer' }).expect(200);
+    expect(own.body).toMatchObject({ ...eligibility, suspension: {
+      ...eligibility.suspension, endsAt: '2026-01-02T00:00:00.000Z',
+    } });
+    await request(app.getHttpServer()).get(`/users/${otherId}/loan-eligibility`)
+      .auth(AccessRole.USER, { type: 'bearer' }).expect(403);
+    for (const role of [AccessRole.OPERATOR, AccessRole.ADMINISTRATOR]) {
+      reader.execute.mockResolvedValueOnce(eligibility);
+      await request(app.getHttpServer()).get(`/users/${otherId}/loan-eligibility`)
+        .auth(role, { type: 'bearer' }).expect(200);
+    }
+  });
+
   it('takes the audit actor from the verified JWT, not the DTO', async () => {
     await request(app.getHttpServer())
       .post('/users')

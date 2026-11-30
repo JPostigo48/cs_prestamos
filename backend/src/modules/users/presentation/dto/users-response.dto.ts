@@ -4,6 +4,8 @@ import {
   UserType,
 } from '../../domain/entities/registration-request.js';
 import { SanctionStatus, TrustLevel } from '../../domain/entities/user.js';
+import { EligibilitySuspensionType } from '../../domain/eligibility-suspension.js';
+import { SuspensionType } from '../../../rules/domain/entities/usage-rule.js';
 import { PageMetadataDto } from '../../../../shared/presentation/dto/http-error.dto.js';
 import { UserResponseDto } from './manage-user.dto.js';
 
@@ -70,6 +72,29 @@ export class TrustProfileResponseDto {
   @ApiProperty({ type: Boolean }) currentlyPenalized!: boolean;
 }
 
+export class EligibilitySuspensionReferenceDto {
+  @ApiProperty({ type: String, format: 'uuid' }) id!: string;
+  @ApiProperty({ enum: [SanctionStatus.ACTIVA, SanctionStatus.PROGRAMADA] })
+  status!: 'ACTIVA' | 'PROGRAMADA';
+  @ApiProperty({ enum: SuspensionType, nullable: true })
+  suspensionType!: SuspensionType | null;
+}
+
+export class EligibilitySuspensionResponseDto {
+  @ApiProperty({ enum: EligibilitySuspensionType })
+  type!: EligibilitySuspensionType;
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Fin exclusivo del tramo continuo desde la consulta; nulo si no hay fin confirmable.',
+  })
+  endsAt!: string | null;
+  @ApiProperty({ type: [EligibilitySuspensionReferenceDto] })
+  sanctions!: EligibilitySuspensionReferenceDto[];
+}
+
 export class LoanEligibilityResponseDto {
   @ApiProperty({ type: String, format: 'uuid' }) userId!: string;
   @ApiProperty({ type: Boolean }) enabled!: boolean;
@@ -81,4 +106,6 @@ export class LoanEligibilityResponseDto {
   activeSanctions!: SanctionResponseDto[];
   @ApiProperty({ type: Number }) trustPercentage!: number;
   @ApiProperty({ enum: TrustLevel }) trustLevel!: TrustLevel;
+  @ApiProperty({ type: EligibilitySuspensionResponseDto })
+  suspension!: EligibilitySuspensionResponseDto;
 }

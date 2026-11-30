@@ -1,4 +1,5 @@
 import type { UserType } from './registration-request.js';
+import type { EligibilitySuspension } from '../eligibility-suspension.js';
 
 export const TrustLevel = {
   CRITICO: 'CRITICO',
@@ -69,4 +70,5 @@ export type LoanEligibility = {
   activeSanctions?: Sanction[];
   trustPercentage: number;
   trustLevel: TrustLevel;
+  suspension: EligibilitySuspension;
 };
