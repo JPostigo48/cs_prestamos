@@ -15,6 +15,8 @@ Cada tarea y examen representa un sprint académico. El Examen 2 está en curso 
 
 Las columnas individuales contienen entre dos y cuatro puntos separados por `<br>`. `recorded` identifica entregas anteriores e `in_progress` identifica el presente.
 
+La tabla conserva la cronología académica registrada. Para los avances actuales del producto, **Fase 3 sigue en curso**: `v0.2.0` es el criterio de corte de la base funcional con todas las vistas implementadas; el refinamiento UI/UX posterior pertenece a la serie `v0.2.x`. Ninguno de estos criterios acredita un release, tag o despliegue ni cambia el estado histórico de las entregas.
+
 | ID | Entrega | Tipo | Fecha | Estado | Resumen | JC | MA | LA | RR |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | task-01 | Tarea 01 | task | 09/09/2026 | recorded | Definición del alcance, los usuarios y los requisitos para gestionar recursos, préstamos y devoluciones. | Alcance y requisitos.<br>Modularidad y separación por capas. | Actores y necesidades de consulta.<br>Usabilidad de los recorridos. | Acceso por usuario.<br>Flujo de préstamo y devolución. | Relaciones usuario–recurso–préstamo.<br>Integridad y disponibilidad. |

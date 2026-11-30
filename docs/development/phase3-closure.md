@@ -1,5 +1,7 @@
 # Cierre de implementación Fase3 — 29/10/2026
 
+> Este documento registra el cierre del **entregable de contratos del 29/10/2026**, no el cierre de la Fase 3 del proyecto, que sigue en curso. El corte conceptual `v0.2.0` abarca la base funcional hasta todas las vistas implementadas; el pulido UI/UX posterior se contabiliza en `v0.2.x`. En la entrega local posterior, cambios funcionales y visuales llegaron mezclados: no es posible atribuir retrospectivamente ese corte a un hash histórico inequívoco. No se declara aquí tag, release ni despliegue.
+
 ## Resultado y alcance
 
 14 contratos originales: **13 implementados + F02 ya existente reutilizado; 0 pendientes de implementación**. F01 tiene dos operaciones HTTP; la matriz contiene 15 operaciones. No equivale a disponibilidad externa ni despliegue.

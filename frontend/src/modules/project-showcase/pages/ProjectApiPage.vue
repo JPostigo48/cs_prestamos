@@ -100,10 +100,10 @@ function requestFields(endpoint: Endpoint) {
         <h2 class="mb-4 text-xl font-semibold text-slate-900">{{ group.module }}</h2>
         <div class="space-y-3">
           <details v-for="endpoint in group.endpoints" :key="`${endpoint.method}:${endpoint.path}`" class="rounded-2xl border border-slate-200 bg-white p-5">
-            <summary class="flex cursor-pointer list-none flex-wrap items-center gap-3">
+            <summary class="endpoint-summary flex cursor-pointer list-none flex-wrap items-center gap-3">
               <span class="rounded-md bg-blue-100 px-2 py-1 font-mono text-xs font-bold text-blue-800">{{ endpoint.method }}</span>
-              <code class="min-w-0 flex-1 break-all text-sm font-semibold text-slate-900">{{ endpoint.path }}</code>
-              <span class="inline-flex max-w-full items-center gap-2">
+              <code class="endpoint-path min-w-0 flex-1 text-sm font-semibold text-slate-900">{{ endpoint.path }}</code>
+              <span class="endpoint-meta inline-flex max-w-full flex-wrap items-center gap-2">
               <span :class="endpoint.status === 'implemented' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'" class="rounded-full px-3 py-1 text-xs font-medium">
                 {{ endpoint.status === 'implemented' ? 'Implementado en código' : 'Pendiente' }}
               </span>
@@ -161,3 +161,11 @@ function requestFields(endpoint: Endpoint) {
     </template>
   </section>
 </template>
+
+<style scoped>
+.endpoint-path { overflow-wrap: anywhere; }
+@media (max-width: 639px) {
+  .endpoint-summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; }
+  .endpoint-meta { grid-column: 2; }
+}
+</style>

@@ -245,3 +245,5 @@ Pendiente.
 Prevista: `v0.2.0`
 
 Al completar e integrar correctamente: `develop` → `main`, y después el tag `v0.2.0`.
+
+Esta es la previsión original del sprint, no evidencia de integración o tag realizado. El criterio de corte funcional vigente incluye todas las vistas implementadas; el pulido visual posterior se registra en `v0.2.x`, sin publicación implícita.

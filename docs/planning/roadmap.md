@@ -11,6 +11,8 @@ Progresión prevista del proyecto. Cada sprint tiene una versión objetivo; todo
 
 ## Progresión
 
+**Criterio de corte vigente (Fase 3 en curso):** `v0.2.0` designa la base funcional hasta implementar todas las vistas; el pulido visual UI/UX se registra como avance posterior de la serie `v0.2.x`. Estos nombres identifican hitos de trabajo, no versiones publicadas, desplegadas ni tags creados. La tabla de sprints conserva sus objetivos históricos; no implica que se haya alcanzado `v0.3.0` ni que se haya cerrado la Fase 3.
+
 ```text
 Análisis y arquitectura compartidos
   → Base técnica y prototipos por área
@@ -93,7 +95,8 @@ RF-03 exige registrar información para verificar la vinculación vigente con la
 | --- | --- | --- |
 | `v0.0.1` | Cierre de Sprint 0 | Documentación de requisitos, arquitectura y planificación. Tag opcional. |
 | `v0.1.0` | Cierre de Sprint 1 | Base técnica ejecutable con mocks. |
-| `v0.2.0` | Cierre de Sprint 2 | Primer flujo funcional integrado. |
+| `v0.2.0` | Corte funcional previsto | Primer flujo funcional integrado y todas las vistas implementadas; no presupone publicación. |
+| `v0.2.x` | Avances posteriores a la base | Pulido visual UI/UX, sin implicar release ni tag. |
 | `v0.3.0` | Cierre de Sprint 3 | Reglas de dominio, confianza, sanciones y versionado de reglas y términos. |
 | `v0.x.y` | Corrección posterior | Incrementos PATCH sobre una versión ya cerrada. |
 | `v1.0.0` | Por definir | Primera versión considerada completa y estable. Todavía no planificada. |
