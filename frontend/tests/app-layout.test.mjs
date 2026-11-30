@@ -8,13 +8,97 @@ const auth = await load('modules/auth/api/auth-api')
 const layout = await loadComponent('shared/layouts/AppLayout')
 const policy = await load('modules/auth/access-policy')
 beforeEach(testEnvironment)
-async function open(role, path = '/app') {
-  auth.saveSession(session(role))
+async function open(role, path = '/app', authSession = session(role)) {
+  auth.saveSession(authSession)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
   await router.push(path)
   await router.isReady()
   return { ...mount(layout, {}, [router]), router }
 }
+
+const profileTrigger = root => findAll(root, n => n.props['aria-label'] === 'Mi perfil')[0]
+const openProfile = async root => {
+  const trigger = profileTrigger(root)
+  await event(trigger, 'click', { currentTarget: trigger })
+  return find(root, 'dialog')
+}
+function switchSession(next) {
+  auth.saveSession(next)
+  window.dispatchEvent(Object.assign(new Event('storage'), { storageArea: localStorage, key: 'cs-prestamos-session' }))
+}
+
+test('perfil: un único control reusa una lectura en curso y válida al cerrar, reabrir y navegar', async () => {
+  const holder = session('OPERADOR', 'ADMINISTRATIVO')
+  const fullName = 'Alejandra María del Valle Fernández de la Cruz · titular sintética'
+  holder.user.email = 'correo-institucional-largo-de-prueba@fixture.invalid'
+  const calls = []
+  let complete
+  globalThis.fetch = (url, { method, signal }) => {
+    calls.push([url, method, signal])
+    return new Promise(resolve => { complete = resolve })
+  }
+  const app = await open('OPERADOR', '/app', holder)
+  try {
+    const first = await openProfile(app.root)
+    assert.match(text(first), /Cargando los datos/)
+    await event(first, 'cancel')
+    const second = await openProfile(app.root)
+    assert.equal(calls.length, 1)
+    complete(Response.json({ id: holder.user.id, name: fullName, userType: 'ADMINISTRATIVO', institutionalId: null, phone: null, hasCurrentAffiliation: false }))
+    await flush()
+    assert.ok(text(second).includes(fullName))
+    assert.ok(text(second).includes(holder.user.email))
+    assert.match(text(second), /Rol de acceso\s+Operador\s+Tipo de usuario institucional\s+Administrativo/)
+    assert.match(text(second), /No registrada.*No vigente/)
+    assert.match(text(second), /No hay un teléfono registrado/)
+    assert.doesNotMatch(text(second), /Cerrar sesión/)
+    await event(second, 'cancel')
+    await app.router.push('/app/catalog'); await flush()
+    const third = await openProfile(app.root)
+    assert.ok(text(third).includes(fullName))
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][0], `/api/users/${holder.user.id}`)
+    assert.equal(calls[0][1], 'GET')
+  } finally { app.unmount(); await flush() }
+})
+
+for (const resolved of [false, true]) test(`perfil: cambio de titular con lectura ${resolved ? 'cacheada' : 'en curso'}`, async () => {
+  const old = session(), next = session('ADMINISTRADOR', 'ADMINISTRATIVO')
+  next.accessToken = 'offline-second-token'
+  next.user = { ...next.user, id: '22222222-2222-4222-8222-222222222222', email: 'segunda@fixture.invalid' }
+  const record = { id: old.user.id, name: 'Titular anterior sintético', phone: '+1 202 555 0142', userType: 'DOCENTE', institutionalId: 'FICTICIO-01', hasCurrentAffiliation: true }
+  const calls = []
+  let finish
+  globalThis.fetch = (url, { signal }) => {
+    calls.push({ url, signal })
+    return new Promise(resolve => { finish = resolve })
+  }
+  const app = await open('USUARIO', '/app', old)
+  try {
+    if (resolved) { finish(Response.json(record)); await flush() }
+    const dialog = await openProfile(app.root)
+    assert.match(text(dialog), /test@example\.invalid/)
+    assert.equal(text(dialog).includes(record.name), resolved)
+    assert.equal(text(dialog).includes(record.phone), resolved)
+    switchSession(next)
+    await flush()
+    assert.equal(calls[0].signal.aborted, true)
+    if (!resolved) { finish(Response.json(record)); await flush() }
+    assert.equal(profileTrigger(app.root), undefined)
+    assert.equal(find(app.root, 'dialog'), undefined)
+    assert.doesNotMatch(text(app.root), /Titular anterior sintético|test@example\.invalid|segunda@fixture\.invalid|555 0142/)
+    assert.equal(calls.length, 1)
+  } finally { app.unmount(); await flush() }
+
+  globalThis.fetch = async () => Response.json({ ...record, id: next.user.id, name: 'Titular siguiente sintético', phone: '+1 202 555 0173' })
+  const remounted = await open('ADMINISTRADOR', '/app', next)
+  try {
+    const dialog = await openProfile(remounted.root)
+    assert.match(text(dialog), /Titular siguiente sintético.*segunda@fixture\.invalid/)
+    assert.match(text(dialog), /555 0173/)
+    assert.doesNotMatch(text(remounted.root), /Titular anterior sintético|test@example\.invalid|555 0142/)
+  } finally { remounted.unmount(); await flush() }
+})
 
 for (const role of ['USUARIO', 'OPERADOR', 'ADMINISTRADOR']) {
   test(`menú ${role}: grupos exactos, sin duplicados y todos los destinos autorizados`, () => {
@@ -81,6 +165,36 @@ test('detalle mantiene Catálogo seleccionado sin marcar Inicio; la cabecera no 
     assert.equal(find(nav, 'a', 'Inicio').props['aria-current'], undefined)
     assert.equal(findAll(app.root, n => n.tag === 'form').length, 0)
     assert.equal(findAll(app.root, n => n.props.id === 'app-header-search').length, 0)
+  } finally { app.unmount() }
+})
+
+test('cabecera: actualiza el título, respeta el h1 propio y no conserva títulos al salir de una sección', async () => {
+  auth.saveSession(session('ADMINISTRADOR'))
+  const empty = { render: () => null }
+  const detail = { template: '<h1>Recurso de prueba</h1>' }
+  const denied = { template: '<h1>Acceso denegado</h1>' }
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/app/loans', component: empty, meta: { institutionalTitle: 'Préstamos y devoluciones' } },
+    { path: '/app/catalog/:resourceId', component: detail, meta: { institutionalTitle: 'Catálogo', contentOwnsTitle: true } },
+    { path: '/app/denied', component: denied },
+    { path: '/:pathMatch(.*)*', component: empty },
+  ] })
+  await router.push('/app/loans')
+  const app = mount(layout, {}, [router])
+  try {
+    const title = () => findAll(app.root, n => n.props.class === 'header-title')[0]
+    const headings = () => findAll(app.root, n => n.tag === 'h1').map(text)
+    const main = () => find(app.root, 'main')
+    assert.deepEqual(headings(), ['Préstamos y devoluciones'])
+    assert.equal(main().props['aria-labelledby'], title().props.id)
+    await router.push('/app/catalog/fixture'); await flush()
+    assert.equal(title().tag, 'span')
+    assert.equal(text(title()), 'Catálogo')
+    assert.deepEqual(headings(), ['Recurso de prueba'])
+    assert.equal(main().props['aria-labelledby'], undefined)
+    await router.push('/app/denied'); await flush()
+    assert.equal(text(title()), 'Panel Institucional')
+    assert.deepEqual(headings(), ['Acceso denegado'])
   } finally { app.unmount() }
 })
 

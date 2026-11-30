@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import TermsPanel from './TermsPanel.vue'
 import { requestFullRegistration } from '../api/access-flows-api'
 import { errorMessage } from '../../../shared/composables/useRemote'
+import { registrationError } from '../access-presentation'
 import { pendingMutation } from '../../../shared/api/mutation-guard'
 import { readRegistrationEvidence } from '../registration-image'
 import type { AuthSession } from '../api/auth-api'
@@ -63,7 +64,7 @@ async function submit() {
     confirmed.value = result.id
     password.value = ''
   } catch (cause) {
-    error.value = errorMessage(cause)
+    error.value = uncertain.value ? '' : registrationError(cause)
     if (cause instanceof ApiError && cause.status === 409) {
       version.value = null
       termsGeneration.value++
@@ -75,12 +76,7 @@ async function submit() {
 </script>
 <template>
   <form class="full-registration space-y-4" novalidate @submit.prevent="submit">
-    <h2 class="text-xl font-bold">Datos para tu cuenta</h2>
-    <p>
-      El alta queda pendiente de revisión. Al aprobarla, se creará tu cuenta de usuario.
-      Adjunta una imagen PNG/JPEG de hasta 60 KiB o un PDF de hasta 10 MiB y acepta los términos vigentes.
-    </p>
-    <p id="registration-password-notice" class="text-sm text-slate-600">Todos los solicitantes eligen su contraseña. El servidor almacena únicamente su hash Argon2id; la contraseña no será visible para operadores ni administradores, ni se les enviará. Tras la aprobación podrás acceder con el correo y la contraseña que elegiste.</p>
+    <p class="text-sm text-slate-600">Tu solicitud queda pendiente de revisión. Si se aprueba, podrás iniciar sesión con el correo y la contraseña que elijas.</p>
     <fieldset :disabled="sending || !!confirmed || uncertain" class="registration-fields">
       <label
         >Nombre completo<input
@@ -105,7 +101,8 @@ async function submit() {
            maxlength="128"
           autocomplete="new-password"
       /><span v-if="fieldErrors.password" id="registration-password-error" role="alert">{{ fieldErrors.password }}</span></label>
-      <button type="button" aria-controls="registration-password" :aria-pressed="passwordVisible" @click="passwordVisible = !passwordVisible">{{ passwordVisible ? 'Ocultar contraseña' : 'Mostrar contraseña' }}</button></div>
+      <button type="button" aria-controls="registration-password" :aria-pressed="passwordVisible" @click="passwordVisible = !passwordVisible">{{ passwordVisible ? 'Ocultar contraseña' : 'Mostrar contraseña' }}</button>
+      <p id="registration-password-notice" class="text-sm text-slate-600">Tu contraseña no será visible para operadores ni administradores, ni se les enviará.</p></div>
       <label
         >Tipo institucional<select v-model="userType" required :aria-invalid="!!fieldErrors.userType" aria-describedby="registration-userType-error">
           <option value="ESTUDIANTE">Estudiante</option>
@@ -124,7 +121,7 @@ async function submit() {
     </fieldset>
     <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800">{{ error }}</p>
     <p v-if="confirmed" role="status">
-      Solicitud {{ confirmed }} confirmada como PENDIENTE. La aprobación creará tu cuenta con los datos enviados. Aún no puedes iniciar sesión.
+      Solicitud enviada y pendiente de revisión. Aún no puedes iniciar sesión.
     </p>
     <p v-if="uncertain && !sending" role="alert">Hay un envío pendiente o de resultado incierto. Consulta con el personal antes de repetir. No se reintentará automáticamente.</p>
     <button

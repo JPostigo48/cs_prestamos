@@ -3,7 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { getCurrentTerms, acceptTerms, getMyAcceptances } from '../api/access-flows-api'
 import { getSession } from '../api/auth-api'
 import { ApiError } from '../../../shared/api/client'
-import { errorMessage, useRemote } from '../../../shared/composables/useRemote'
+import { useRemote } from '../../../shared/composables/useRemote'
+import { termsAcceptanceError, termsReadError } from '../access-presentation'
 import { dateTime } from '../../../shared/format'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
 import RemoteState from '../../../shared/components/RemoteState.vue'
@@ -24,7 +25,8 @@ const uncertain = ref(false)
 const showTerms = ref(false)
 const content = ref<HTMLElement | null>(null)
 const loading = computed(() => terms.loading.value || acceptances.loading.value)
-const loadError = computed(() => terms.error.value || acceptances.error.value)
+const loadError = computed(() => termsReadError(terms.error.value, terms.status.value, 'los términos vigentes')
+  || termsReadError(acceptances.error.value, acceptances.status.value, 'tus aceptaciones'))
 const ready = computed(() => !!displayedVersion.value && displayedVersion.value === terms.data.value?.id && !loading.value && !loadError.value)
 const currentAcceptance = computed(() => acceptances.data.value?.find((item) => item.termsVersionId === terms.data.value?.id))
 const acceptedNotice = computed(() => currentAcceptance.value ? `Ya aceptaste los términos y condiciones el ${dateTime(currentAcceptance.value.acceptedAt)}` : null)
@@ -66,8 +68,8 @@ async function accept() {
     const result = await acceptTerms(session.user.id, versionId)
     acceptances.data.value = [...(acceptances.data.value ?? []), result]
   } catch (cause) {
-    error.value = errorMessage(cause)
     uncertain.value = cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)
+    error.value = uncertain.value ? '' : termsAcceptanceError(cause)
     invalidate()
   } finally { sending.value = false }
 }
@@ -76,16 +78,15 @@ async function accept() {
 <template>
   <section class="terms-panel" aria-label="Términos y condiciones">
     <h2>Términos y condiciones</h2>
-    <p>Consulta la versión vigente antes de aceptar las condiciones de préstamo y las posibles penalizaciones.</p>
     <button type="button" aria-haspopup="dialog" :disabled="loading || sending" @click="open">Consultar términos actuales</button>
     <p v-if="acceptedNotice" role="status" class="notice">{{ acceptedNotice }}</p>
     <template v-else>
-      <p class="terms-hint">Abre el documento y espera su carga completa para habilitar la casilla. Esto no comprueba la lectura ni la comprensión humana.</p>
+      <p class="terms-hint">La casilla se habilita al cargar el documento completo. Lee los términos antes de aceptar.</p>
       <label class="terms-consent"><input v-model="checked" type="checkbox" :disabled="!ready || sending || uncertain" @change="change" />He leído y acepto los términos y condiciones de la versión consultada.</label>
       <button v-if="allowAcceptance" type="button" :disabled="!checked || !ready || sending || uncertain" @click="accept">{{ sending ? 'Registrando…' : 'Registrar aceptación' }}</button>
     </template>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="uncertain" role="alert" class="error">Resultado incierto. Consulta tu historial antes de repetir la aceptación.</p>
+    <p v-if="uncertain" role="alert" class="error">No pudimos confirmar la aceptación. Consulta tu historial antes de intentarlo de nuevo.</p>
     <ModalDialog v-if="showTerms" title="Términos y condiciones" class="registration-terms-dialog" :busy="sending" @close="showTerms = false">
       <RemoteState :loading="loading" :error="loadError" @retry="load">
         <template v-if="terms.data.value">

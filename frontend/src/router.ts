@@ -11,6 +11,15 @@ import AccessDeniedPage from './modules/auth/pages/AccessDeniedPage.vue'
 import ApplicationPrototypePage from './modules/prototype/pages/ApplicationPrototypePage.vue'
 import { projectRoutes } from './modules/project-showcase/routes'
 
+declare module 'vue-router' {
+  interface RouteMeta {
+    institutionalTitle?: string
+    // El título del shell da contexto; la vista renderiza su propio h1.
+    contentOwnsTitle?: boolean
+    compactContentTop?: boolean
+  }
+}
+
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -23,38 +32,43 @@ export const router = createRouter({
       component: AppLayout,
       meta: { authenticated: true },
       children: [
-        { path: '', component: StudentAppPage },
-        { path: 'personal', component: StudentAppPage, props: { personalOnly: true } },
-        { path: 'catalog', component: () => import('./modules/inventory/pages/CatalogPage.vue') },
+        { path: '', component: StudentAppPage, meta: { institutionalTitle: 'Panel institucional' } },
+        { path: 'personal', component: StudentAppPage, props: { personalOnly: true }, meta: { institutionalTitle: 'Mi confianza y sanciones' } },
+        { path: 'catalog', component: () => import('./modules/inventory/pages/CatalogPage.vue'), meta: { institutionalTitle: 'Catálogo', compactContentTop: true } },
         {
           path: 'catalog/:resourceId',
           component: () => import('./modules/inventory/pages/ResourceDetailPage.vue'),
+          meta: { institutionalTitle: 'Catálogo', contentOwnsTitle: true },
         },
-        { path: 'loans', component: () => import('./modules/loans/pages/LoanOperationsPage.vue') },
+        { path: 'loans', component: () => import('./modules/loans/pages/LoanOperationsPage.vue'), meta: { institutionalTitle: 'Préstamos y devoluciones', compactContentTop: true } },
         {
           path: 'terms',
           component: () => import('./modules/loans/pages/ReservationsPage.vue'),
+          meta: { institutionalTitle: 'Mis términos y condiciones' },
         },
         { path: 'reservations', redirect: '/app/terms' },
-        { path: 'history', component: () => import('./modules/loans/pages/MyHistoryPage.vue') },
+        { path: 'history', component: () => import('./modules/loans/pages/MyHistoryPage.vue'), meta: { institutionalTitle: 'Mis reservas y préstamos' } },
         {
           path: 'admin/inventory',
           component: () => import('./modules/inventory/InventoryLayout.vue'),
+          meta: { institutionalTitle: 'Inventario', compactContentTop: true },
           children: [
             { path: '', component: () => import('./modules/inventory/pages/InventoryManagementPage.vue') },
-            { path: 'categories', component: () => import('./modules/inventory/pages/CategoriesPage.vue') },
+            { path: 'categories', component: () => import('./modules/inventory/pages/CategoriesPage.vue'), meta: { institutionalTitle: 'Inventario / Categorías' } },
           ],
         },
         { path: 'admin/catalog', redirect: to => ({ path: '/app/admin/inventory', query: to.query, hash: to.hash }) },
-        { path: 'admin/appeals', component: () => import('./modules/trust/pages/AppealsPage.vue') },
-        { path: 'admin/settings', component: () => import('./modules/system/pages/SystemSettingsPage.vue') },
+        { path: 'admin/appeals', component: () => import('./modules/trust/pages/AppealsPage.vue'), meta: { institutionalTitle: 'Gestión de apelaciones', compactContentTop: true } },
+        { path: 'admin/settings', component: () => import('./modules/system/pages/SystemSettingsPage.vue'), meta: { institutionalTitle: 'Configuración del sistema' } },
         {
           path: 'admin/users',
           component: () => import('./modules/users/pages/UsersManagementPage.vue'),
+          meta: { institutionalTitle: 'Gestión de usuarios' },
         },
         {
           path: 'registrations',
           component: () => import('./modules/users/pages/RegistrationRequestsPage.vue'),
+          meta: { institutionalTitle: 'Solicitudes de registro' },
         },
         { path: 'denied', component: AccessDeniedPage },
       ],

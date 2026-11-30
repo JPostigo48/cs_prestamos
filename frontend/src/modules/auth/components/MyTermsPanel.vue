@@ -3,7 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { CheckCircle2, ChevronRight, FileText } from '@lucide/vue'
 import { acceptTerms, getCurrentTerms, getMyAcceptances, getTermsVersion, type Terms } from '../api/access-flows-api'
 import { getSession } from '../api/auth-api'
-import { errorMessage, useRemote } from '../../../shared/composables/useRemote'
+import { useRemote } from '../../../shared/composables/useRemote'
+import { termsAcceptanceError, termsReadError } from '../access-presentation'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
 import RemoteState from '../../../shared/components/RemoteState.vue'
 import TermsDocument from './TermsDocument.vue'
@@ -61,7 +62,7 @@ async function accept() {
     const result = await acceptTerms(session.user.id, versionId)
     history.data.value = { ...history.data.value, acceptances: [...history.data.value.acceptances, result] }
   } catch (cause) {
-    error.value = errorMessage(cause)
+    error.value = termsAcceptanceError(cause)
     checked.value = false
     read.value = false
     if (cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)) uncertainVersions.value.add(versionId)
@@ -73,7 +74,7 @@ async function accept() {
 
 <template>
   <section class="my-terms" aria-label="Versiones de términos y condiciones">
-    <RemoteState :loading="history.loading.value" :error="history.error.value" @retry="history.refresh">
+    <RemoteState :loading="history.loading.value" :error="termsReadError(history.error.value, history.status.value, 'tu historial de términos')" @retry="history.refresh">
       <template v-if="history.data.value">
         <div v-if="history.data.value.unavailable.length" class="terms-warning" role="alert">
           <p>No pudimos cargar algunas versiones anteriores. Tus aceptaciones se conservan.</p>

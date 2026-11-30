@@ -31,7 +31,7 @@ test('catálogo: un buscador, categorías únicas, filtro conserva búsqueda y r
     calls.push(String(url))
     const body = String(url).includes('/categories')
       ? [{ id: 'cat', nombre: 'Libros', resourceCount: 0, tiempoMaximoPrestamoDias: 7, tiempoMaximoPrestamoHoras: 168 }]
-      : { data: [], total: 0, page: 1, limit: 20 }
+      : { data: [], total: 55, page: Number(new URL(String(url), 'https://test.invalid').searchParams.get('page') ?? 1), limit: 20 }
     return new Response(JSON.stringify(body), { status: 200 })
   }
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
@@ -40,15 +40,20 @@ test('catálogo: un buscador, categorías únicas, filtro conserva búsqueda y r
   try {
     await flush()
     assert.equal(findAll(app.root, n => n.tag === 'input' && n.props.type === 'search').length, 1)
-    assert.equal(findAll(app.root, n => n.tag === 'select').length, 2)
-    await event(find(app.root, 'button', 'Libros'), 'click'); await flush()
+    assert.equal(findAll(app.root, n => n.tag === 'select').length, 3)
+    assert.equal(router.currentRoute.value.query.page, '3')
+    assert.ok(calls.some(url => url.includes('page=3') && url.includes('available=false')))
+    await event(findAll(app.root, n => n.props['aria-label'] === 'Página anterior')[0], 'click'); await flush()
+    assert.equal(router.currentRoute.value.query.page, '2')
+    await event(findAll(app.root, n => n.props['aria-label'] === 'Página siguiente')[0], 'click'); await flush()
+    assert.equal(router.currentRoute.value.query.page, '3')
+    await event(findAll(app.root, n => n.tag === 'select')[0], 'change', { target: { value: 'cat' } }); await flush()
     assert.equal(router.currentRoute.value.query.search, 'texto')
     assert.equal(router.currentRoute.value.query.available, 'false')
     assert.equal(router.currentRoute.value.query.categoryId, 'cat')
     assert.equal(router.currentRoute.value.query.page, undefined)
-    assert.equal(find(app.root, 'button', 'Libros').props['aria-pressed'], true)
     assert.ok(calls.some(url => url.includes('categoryId=cat') && url.includes('available=false')))
-    await event(find(app.root, 'button', 'Todas las categorías'), 'click'); await flush()
+    await event(findAll(app.root, n => n.tag === 'select')[0], 'change', { target: { value: '' } }); await flush()
     assert.equal(router.currentRoute.value.query.categoryId, undefined)
   } finally { app.unmount() }
 })

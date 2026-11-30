@@ -5,7 +5,7 @@ import { trustLevel } from '../trust-level'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
 
 const props = withDefaults(
-  defineProps<{ percentage: number; level: string; currentlyPenalized?: boolean }>(),
+  defineProps<{ percentage: number; level: string; currentlyPenalized?: boolean; hideTitle?: boolean }>(),
   { currentlyPenalized: false },
 )
 
@@ -30,7 +30,7 @@ const fillStyle = computed(() => ({
   <div class="trust-meter">
     <div class="meter-head">
       <div class="meter-head-left">
-        <span class="meter-title">Confianza</span>
+        <span v-if="!hideTitle" class="meter-title">Confianza</span>
         <span class="meter-level" :style="{ color: info.color }">{{ info.label }}</span>
       </div>
       <span class="meter-value">{{ shown }} %</span>
@@ -39,6 +39,7 @@ const fillStyle = computed(() => ({
       class="bar-wrap"
       role="meter"
       :aria-valuenow="clamped"
+      :aria-valuetext="`${shown} %, ${info.label}`"
       aria-valuemin="0"
       aria-valuemax="100"
       aria-label="Nivel de confianza"
@@ -137,7 +138,7 @@ const fillStyle = computed(() => ({
   font-weight: 700;
 }
 .meter-value {
-  font-size: 23px;
+  font-size: clamp(26px, 2.3vw, 32px);
   font-weight: 800;
   line-height: 1;
   color: #0f172a;
@@ -269,12 +270,12 @@ const fillStyle = computed(() => ({
   justify-content: flex-end;
   margin-top: 20px;
 }
+@media (prefers-reduced-motion: reduce) {
+  .bar-fill, .bar-marker { transition: none; }
+}
 @media (max-width: 479px) {
-  .meter-value {
-    font-size: 22px;
-  }
   .bar-segments {
-    font-size: 9px;
+    font-size: 10px;
     gap: 2px;
   }
 }

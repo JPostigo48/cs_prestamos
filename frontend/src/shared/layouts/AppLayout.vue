@@ -1,21 +1,32 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { House, Library, FileCheck, ArrowLeftRight, ClipboardList, Scale, Users, Package, Ellipsis, X, LogOut, History, Settings } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { House, Library, FileCheck, ArrowLeftRight, ClipboardList, Scale, Users, Package, Ellipsis, X, LogOut, History, Settings, UserRound } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearSession, getSession } from '../../modules/auth/api/auth-api'
 import { navigationGroups, navigationIsCurrent } from '../../modules/auth/access-policy'
-import { getUser } from '../../modules/users/api/student-api'
-import { useRemote } from '../composables/useRemote'
+import { accessRoleLabels, ownProfileKey, useOwnProfile } from '../../modules/users/own-profile'
+import OwnProfileDialog from '../../modules/users/components/OwnProfileDialog.vue'
 
 const session = getSession()
-const profile = useRemote((signal) => session ? getUser(session.user.id, signal) : Promise.resolve(null))
+const { profile, active: sessionActive, invalidate, checkSession } = useOwnProfile(session)
+provide(ownProfileKey, profile)
 const displayName = computed(() => profile.data.value?.name?.trim() || (profile.loading.value ? 'Cargando perfil…' : 'Nombre no disponible'))
+const profileOpen = ref(false)
+function openProfile(event: MouseEvent) {
+  if (!checkSession()) return
+  // También en navegadores que no enfocan botones pulsados con el puntero.
+  const trigger = event.currentTarget as HTMLButtonElement
+  trigger.focus()
+  profileOpen.value = true
+}
 const router = useRouter()
 const route = useRoute()
+const headerTitle = computed(() => route.meta.institutionalTitle ?? 'Panel Institucional')
+const headerIsPageTitle = computed(() => !!route.meta.institutionalTitle && !route.meta.contentOwnsTitle)
 const menuOpen = ref(false)
 const content = ref<HTMLElement | null>(null)
 const menuToggle = ref<HTMLButtonElement | null>(null)
-const roleLabel = session?.user.role === 'ADMINISTRADOR' ? 'Administrador' : session?.user.role === 'OPERADOR' ? 'Operador' : 'Usuario'
+const roleLabel = session ? accessRoleLabels[session.user.role] : ''
 const isCurrent = (to: string) => navigationIsCurrent(route.path, to)
 const icons: Record<string, typeof House> = { home: House, catalog: Library, terms: FileCheck, loans: ArrowLeftRight, requests: ClipboardList, appeals: Scale, users: Users, inventory: Package, history: History, settings: Settings }
 const groups = navigationGroups(session?.user.role ?? 'USUARIO').map(group => ({ ...group, links: group.links.map(link => ({ ...link, icon: icons[link.icon] })) }))
@@ -32,6 +43,7 @@ onBeforeUnmount(() => desktopQuery?.removeEventListener('change', resetMobileMen
 onBeforeUnmount(() => document.body.classList?.remove('real-app-active'))
 const removeNavigationHook = router.afterEach(async (_to, _from, failure) => {
   if (failure) return
+  checkSession()
   if (_to.path !== _from.path && content.value) content.value.scrollTop = 0
   if (!menuOpen.value) return
   menuOpen.value = false
@@ -53,6 +65,7 @@ async function toggleMenu() {
   }
 }
 function logout() {
+  invalidate()
   clearSession()
   void router.replace('/login')
 }
@@ -71,22 +84,30 @@ function logout() {
           <component :is="link.icon" :size="16" aria-hidden="true" /><span>{{ link.label }}</span>
         </RouterLink>
         </template>
-        <div class="mobile-account mobile-only"><strong>{{ displayName }}</strong><p>{{ session?.user.email }} · {{ roleLabel }}</p><button type="button" aria-label="Cerrar sesión" title="Cerrar sesión" @click="logout"><LogOut :size="24" aria-hidden="true" /></button></div>
+        <div v-if="session && sessionActive" class="mobile-account mobile-only"><strong>{{ displayName }}</strong><p>{{ session.user.email }} · {{ roleLabel }}</p><button type="button" aria-label="Cerrar sesión" title="Cerrar sesión" @click="logout"><LogOut :size="24" aria-hidden="true" /></button></div>
       </nav>
       <div class="content-shell" :inert="menuOpen || undefined">
         <header class="app-header">
           <strong class="brand mobile-only"><img src="/logo.png" alt="" />CS Préstamos</strong>
-          <span class="header-title">Panel Institucional</span>
-          <span class="identity" :title="profile.error.value || displayName"><span>{{ displayName }}</span><small>{{ session?.user.email }}</small></span>
+          <h1 v-if="headerIsPageTitle" id="app-page-title" class="header-title" :title="headerTitle">{{ headerTitle }}</h1>
+          <span v-else class="header-title" :title="headerTitle">{{ headerTitle }}</span>
+          <button v-if="session && sessionActive" class="profile-trigger" type="button" aria-label="Mi perfil" aria-haspopup="dialog" @click="openProfile">
+            <UserRound :size="20" aria-hidden="true" />
+            <span class="profile-trigger-copy">
+              <span class="profile-trigger-name" :title="displayName">{{ displayName }}</span>
+              <small><span>{{ roleLabel }}</span><span class="profile-trigger-email" :title="session.user.email">{{ session.user.email || 'Correo no disponible' }}</span></small>
+            </span>
+          </button>
           <button class="logout" type="button" aria-label="Cerrar sesión" title="Cerrar sesión" @click="logout"><LogOut :size="24" aria-hidden="true" /></button>
         </header>
-        <main id="app-content" ref="content" tabindex="-1"><RouterView /></main>
+        <main id="app-content" ref="content" tabindex="-1" :aria-labelledby="headerIsPageTitle ? 'app-page-title' : undefined" :class="{ 'compact-content-top': route.meta.compactContentTop }"><RouterView /></main>
       </div>
     </div>
     <nav class="mobile-navigation" aria-label="Accesos principales">
       <RouterLink v-for="link in links.slice(0, 3)" :key="link.to" :to="link.to" :aria-current="isCurrent(link.to) ? 'page' : undefined" @click="menuOpen && closeMenu()"><component :is="link.icon" :size="20" aria-hidden="true" /><span>{{ link.short }}</span></RouterLink>
       <button ref="menuToggle" type="button" class="menu-toggle" :class="{ 'is-active': secondaryCurrent }" :aria-label="secondaryCurrent ? `Más · ${secondaryCurrent.label}, sección actual` : undefined" aria-controls="app-navigation" :aria-expanded="menuOpen" @click="toggleMenu"><Ellipsis :size="20" aria-hidden="true" /><span>Más</span></button>
     </nav>
+    <OwnProfileDialog v-if="profileOpen && session && sessionActive" :user="session.user" :profile="profile.data.value" :loading="profile.loading.value" :failed="!!profile.error.value" @close="profileOpen = false" @retry="profile.refresh" />
   </div>
 </template>
 
@@ -145,16 +166,30 @@ body.real-app-active { min-width: 0; }
   background: white;
   border-radius: 4px;
 }
-.application .identity {
+.application .app-header .profile-trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   margin-left: auto;
-  min-width: 0;
-  text-align: right;
-  font-size: 18px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  min-height: 44px;
+  max-width: min(46%, 400px);
+  padding: 5px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f5f7fb;
+  color: #172b44;
+  text-align: left;
+  cursor: pointer;
 }
-.application .identity small { display: block; color: #64748b; font-size: 12px; font-weight: 400; margin-top: 3px; }
-.application .header-title { color: #1e293b; font-size: 18px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.application .app-header .profile-trigger:hover { background: #edf4ff; border-color: #b6c7de; }
+.application .app-header .profile-trigger:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.profile-trigger svg { flex: none; color: #526174; }
+.profile-trigger-copy { display: grid; min-width: 0; gap: 2px; line-height: 1.25; }
+.profile-trigger-name, .application .app-header .header-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.profile-trigger-name { font-size: 16px; font-weight: 650; }
+.profile-trigger small { display: flex; align-items: baseline; gap: 6px; min-width: 0; color: #526174; font-size: 13px; font-weight: 400; white-space: nowrap; }
+.profile-trigger-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; border-left: 1px solid #b6c7de; padding-left: 6px; }
+.application .app-header .header-title { flex: 1 1 auto; min-width: 0; margin: 0; color: #1e293b; font-size: 24px; font-weight: 700; line-height: 1.2; }
 .application .app-header .logout { display: flex; align-items: center; justify-content: center; border: 0; border-left: 1px solid #e2e8f0; border-radius: 0; padding: 8px 0 8px 16px; min-width: 48px; min-height: 44px; color: #64748b; flex-shrink: 0; }
 .application .app-header .logout:hover { color: #dc2626; }
 .application .app-body {
@@ -208,6 +243,9 @@ body.real-app-active { min-width: 0; }
   max-width: 1480px;
   min-width: 0;
   margin: 0 auto;
+}
+@media (min-width: 1024px) {
+  .application .content-shell > .compact-content-top { padding-top: 24px; }
 }
 .application :is(button, input, select, textarea) { min-width: 0; max-width: 100%; }
 .application button { overflow-wrap: anywhere; }
@@ -408,11 +446,10 @@ body.real-app-active { min-width: 0; }
   .application .menu-toggle {
     display: flex;
   }
-  .application .header-title { display: none; }
-  .application .app-header { gap: 12px; }
-  .application .identity { font-size: 14px; overflow: hidden; }
-  .application .identity > span, .application .identity small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .application .identity small { font-size: 11px; }
+  .application .app-header { gap: 8px; }
+  .application .app-header .header-title { font-size: 20px; }
+  .application .app-header .profile-trigger { max-width: min(40%, 340px); }
+  .profile-trigger-name { font-size: 15px; }
   .application .app-header .brand.mobile-only { width: 36px; flex-shrink: 0; font-size: 0; gap: 0; }
   .application .mobile-menu-heading { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px 16px; }
   .application .mobile-menu-heading button { display: flex; padding: 10px; border: 0; color: white; background: transparent; }
@@ -478,6 +515,13 @@ body.real-app-active { min-width: 0; }
   .application .app-header > button:last-child {
     margin-left: 0;
   }
+}
+@media (max-width: 600px) {
+  .application .app-header { padding-inline: 12px; }
+  .application .app-header .header-title { font-size: 16px; }
+  .application .app-header .profile-trigger { flex: 0 0 44px; justify-content: center; padding: 0; }
+  .profile-trigger-copy { display: none; }
+  .application .app-header .logout { min-width: 44px; padding-left: 8px; }
 }
 @media (min-width: 1280px) {
   .application .content-shell > main { padding-inline: 36px; }

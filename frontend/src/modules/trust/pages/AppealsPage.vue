@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { listAppeals, resolveAppeal, type Appeal } from '../api/trust-api'
+import { computed, ref, watch } from 'vue'
+import { getSanction, listAppeals, resolveAppeal, type Appeal, type SanctionDetail } from '../api/trust-api'
 import { errorMessage, useRemote } from '../../../shared/composables/useRemote'
 import RemoteState from '../../../shared/components/RemoteState.vue'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
@@ -10,15 +10,37 @@ import StatusBadge from '../../../shared/components/StatusBadge.vue'
 import SanctionDetails from '../components/SanctionDetails.vue'
 import { getSession } from '../../auth/api/auth-api'
 import { useUserDetails } from '../../users/useUserDetails'
-import { Check, X, Scale } from '@lucide/vue'
+import { Check, X } from '@lucide/vue'
+import { pendingMutation } from '../../../shared/api/mutation-guard'
+import PaginationControls from '../../../shared/components/PaginationControls.vue'
+import { usePeoplePage } from '../../users/usePeoplePage'
+import { peopleError } from '../../users/people-presentation'
+import { appealStatus, appealTone } from '../appeal-presentation'
 const filter = ref('PENDIENTE')
-const page = ref(1)
 const canResolve = getSession()?.user.role === 'ADMINISTRADOR'
-const remote = useRemote(
-  (signal) => listAppeals({ status: filter.value, page: page.value }, signal),
-  () => true,
-  false,
+const remote = usePeoplePage(
+  () => ({ status: filter.value }),
+  (filters, page, limit, signal) => listAppeals({ ...filters, page, limit }, signal),
 )
+const opened = ref(new Set<string>())
+const sanctionQueries = new Map<string, Promise<SanctionDetail>>()
+watch(remote.data, () => {
+  opened.value.clear()
+  sanctionQueries.clear()
+}, { flush: 'sync' })
+function openSanction(event: Event, appealId: string) {
+  if ((event.currentTarget as HTMLDetailsElement).open) opened.value.add(appealId)
+}
+function loadSanction(id: string, signal: AbortSignal) {
+  const existing = sanctionQueries.get(id)
+  if (existing) return existing
+  const request = getSanction(id, signal).catch(cause => {
+    if (sanctionQueries.get(id) === request) sanctionQueries.delete(id)
+    throw cause
+  })
+  sanctionQueries.set(id, request)
+  return request
+}
 const items = computed(() =>
   [...(remote.data.value?.items ?? [])].sort(
     (a, b) =>
@@ -27,9 +49,10 @@ const items = computed(() =>
   ),
 )
 const users = useUserDetails(() => items.value)
-async function consult() { page.value = 1; await remote.refresh() }
-async function move(delta: number) { page.value += delta; await remote.refresh() }
-const statusLabel = (status: Appeal['status']) => ({ PENDIENTE: 'Pendiente', ACEPTADA: 'Aceptada', RECHAZADA: 'Rechazada' })[status]
+function holder(id: string) {
+  const profile = users.value[id]
+  return profile?.id === id ? profile : undefined
+}
 const selected = ref<Appeal | null>(null),
   outcome = ref<'ACEPTADA' | 'RECHAZADA'>('ACEPTADA'),
   resolution = ref(''),
@@ -37,24 +60,47 @@ const selected = ref<Appeal | null>(null),
   error = ref(''),
   notice = ref(''),
   uncertain = ref(false)
+const needsVerification = (id: string) => pendingMutation('resolve:' + id)
+const verification = useRemote(async signal => {
+  const item = selected.value
+  if (!item) return null
+  const result = await listAppeals({ userId: item.userId, sanctionId: item.sanctionId ?? undefined }, signal)
+  return result.items.find(appeal => appeal.id === item.id && appeal.status !== 'PENDIENTE') ?? null
+}, () => true, false)
+async function verifyResolution() {
+  const item = selected.value
+  if (!canResolve || !item || !uncertain.value || sending.value || verification.loading.value) return
+  error.value = ''
+  await verification.refresh()
+  if (selected.value !== item) return
+  const result = verification.data.value
+  if (result) {
+    notice.value = 'Resolución verificada: ' + appealStatus[result.status]
+    selected.value = null
+    await remote.refresh()
+  } else {
+    error.value = peopleError(verification.error.value) || 'La consulta no confirmó una resolución. No vuelvas a enviarla.'
+  }
+}
 function select(appeal: Appeal, status: 'ACEPTADA' | 'RECHAZADA') {
+  if (!canResolve || appeal.status !== 'PENDIENTE') return
   selected.value = appeal
   outcome.value = status
   resolution.value = ''
   error.value = ''
-  uncertain.value = false
+  uncertain.value = needsVerification(appeal.id)
 }
 async function confirm() {
-  if (!canResolve || !selected.value || sending.value || uncertain.value || !resolution.value.trim()) return
+  if (!canResolve || !selected.value || sending.value || uncertain.value || needsVerification(selected.value.id) || !resolution.value.trim()) return
   sending.value = true
   error.value = ''
   try {
     const result = await resolveAppeal(selected.value.id, outcome.value, resolution.value)
-    notice.value = 'Resolución confirmada: ' + result.status
+    notice.value = 'Resolución confirmada: ' + appealStatus[result.status]
     selected.value = null
     await remote.refresh()
   } catch (cause) {
-    error.value = errorMessage(cause)
+    error.value = peopleError(errorMessage(cause))
     uncertain.value = cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)
   } finally {
     sending.value = false
@@ -63,11 +109,7 @@ async function confirm() {
 </script>
 <template>
   <section class="appeals-page">
-  <header class="appeals-heading"><h1>Apelaciones Recibidas</h1>
-  <p class="muted">
-    Revisa las solicitudes y fundamenta cada decisión.
-  </p></header>
-  <form class="panel row appeals-filters" @submit.prevent="consult">
+  <div class="panel row appeals-filters" role="group" aria-label="Filtros de apelaciones">
     <label
       >Estado<select v-model="filter">
         <option value="PENDIENTE">Pendientes</option>
@@ -75,58 +117,68 @@ async function confirm() {
         <option value="RECHAZADA">Rechazadas</option>
         <option value="">Todos</option>
       </select></label
-    ><button :disabled="remote.loading.value">Consultar bandeja</button
-    ><strong>{{
-      remote.data.value ? remote.data.value.total + ' apelaciones' : 'Cantidad desconocida'
-    }}</strong>
-  </form>
+    >
+  </div>
   <p v-if="notice" role="status" class="notice">{{ notice }}</p>
-  <p v-if="!remote.data.value && !remote.error.value" class="inbox-intro"><Scale :size="24" aria-hidden="true" /> Consulta la bandeja para revisar las apelaciones recibidas.</p>
+  <h2 :ref="remote.resultsHeading" class="appeals-results" tabindex="-1">Apelaciones<span v-if="remote.model.value && remote.model.value.total !== null"> ({{ remote.model.value.total }})</span></h2>
   <RemoteState :loading="remote.loading.value" :error="remote.error.value" @retry="remote.refresh"
     ><div class="appeals-list">
       <article v-for="appeal in items" :key="appeal.id" class="panel appeal-card" :class="{ resolved: appeal.status !== 'PENDIENTE' }">
-        <div class="appeal-card-heading"><div><h2>{{ users[appeal.userId]?.name || 'Usuario ' + appeal.userId }}</h2><p class="muted">{{ users[appeal.userId]?.institutionalId || 'Identificador institucional no disponible' }}</p></div><StatusBadge :tone="appeal.status === 'PENDIENTE' ? 'warning' : appeal.status === 'ACEPTADA' ? 'success' : 'danger'">{{ statusLabel(appeal.status) }}</StatusBadge></div>
-        <div class="appeal-metadata"><div><span>Fecha de apelación</span><p>{{ dateTime(appeal.submittedAt) }}</p></div><div><span>Sanción vinculada</span><p>{{ appeal.sanctionId ? 'Sanción registrada' : 'Sin referencia de sanción' }}</p></div></div>
-        <div class="appeal-argument"><h3>Argumento del apelante</h3><p>{{ appeal.reason }}</p></div>
-        <details v-if="appeal.sanctionId" class="sanction-query"><summary>Consultar sanción original</summary><SanctionDetails :sanction-id="appeal.sanctionId" /></details>
-        <div v-if="appeal.resolution" class="appeal-resolution"><h3>Resolución</h3><p>{{ appeal.resolution }}</p></div>
-        <details class="appeal-reference"><summary>Referencias de la apelación</summary><p>Apelación: {{ appeal.id }}</p><p>Usuario: {{ appeal.userId }}</p><p v-if="appeal.sanctionId">Sanción: {{ appeal.sanctionId }}</p></details>
+        <div class="appeal-card-heading">
+          <div><h3>{{ holder(appeal.userId)?.name || 'Titular no disponible' }}</h3><p v-if="holder(appeal.userId)?.institutionalId" class="muted">{{ holder(appeal.userId)?.institutionalId }}</p></div>
+          <StatusBadge :tone="appealTone(appeal.status)">{{ appeal.status === 'PENDIENTE' ? 'Pendiente' : appealStatus[appeal.status] }}</StatusBadge>
+        </div>
+        <p class="appeal-metadata">Presentada el <time :datetime="appeal.submittedAt">{{ dateTime(appeal.submittedAt) }}</time><span v-if="!appeal.sanctionId"> · Sin sanción vinculada</span></p>
+        <div class="appeal-argument"><h4>Argumento del apelante</h4><p>{{ appeal.reason }}</p></div>
+        <details v-if="appeal.sanctionId" class="sanction-query" @toggle="openSanction($event, appeal.id)">
+          <summary>Consultar sanción original</summary>
+          <SanctionDetails v-if="opened.has(appeal.id)" :sanction-id="appeal.sanctionId" :load-detail="loadSanction" />
+        </details>
+        <div v-if="appeal.resolution || appeal.resolvedAt" class="appeal-resolution">
+          <h4>Resolución</h4><p v-if="appeal.resolution">{{ appeal.resolution }}</p>
+          <time v-if="appeal.resolvedAt" :datetime="appeal.resolvedAt">{{ dateTime(appeal.resolvedAt) }}</time>
+        </div>
         <div v-if="canResolve && appeal.status === 'PENDIENTE'" class="appeal-actions">
+          <button v-if="needsVerification(appeal.id)" type="button" @click="select(appeal, 'RECHAZADA')">Ver resultado incierto</button>
+          <template v-else>
           <button class="reject-action" @click="select(appeal, 'RECHAZADA')"><X :size="16" aria-hidden="true" /> Rechazar</button>
           <button class="primary" @click="select(appeal, 'ACEPTADA')"><Check :size="16" aria-hidden="true" /> Aprobar apelación</button>
+          </template>
         </div>
       </article>
     </div>
-    <p v-if="remote.data.value && !items.length" class="panel">
-      No hay apelaciones en la respuesta recibida.
+    <p v-if="remote.data.value && !items.length" class="panel" role="status">
+      No hay apelaciones en esta página con ese estado.
     </p></RemoteState
   >
-  <nav v-if="remote.data.value" class="row" aria-label="Páginas de apelaciones"><button :disabled="remote.loading.value || page <= 1" @click="move(-1)">Anterior</button><span>Página {{ remote.data.value.page }}</span><button :disabled="remote.loading.value || page * remote.data.value.limit >= remote.data.value.total" @click="move(1)">Siguiente</button></nav>
+  <div :ref="remote.pager"><PaginationControls v-if="remote.model.value" :model="remote.model.value" :busy="remote.loading.value" label="Paginación de apelaciones recibidas" @page-change="remote.changePage" /></div>
   <ModalDialog
     v-if="selected"
-    :title="outcome === 'ACEPTADA' ? 'Aprobar apelación' : 'Rechazar apelación'"
-    :subtitle="users[selected.userId]?.name || 'Usuario ' + selected.userId"
-    :busy="sending"
+    :title="uncertain ? 'Verificar resolución' : outcome === 'ACEPTADA' ? 'Aprobar apelación' : 'Rechazar apelación'"
+    :subtitle="holder(selected.userId)?.name || 'Titular no disponible'"
+    :busy="sending || verification.loading.value"
     @close="selected = null"
     ><form class="stack resolution-form" @submit.prevent="confirm">
+      <p class="appeal-metadata">Presentada el {{ dateTime(selected.submittedAt) }}</p>
       <div class="appeal-argument"><h3>Argumento del apelante</h3><p>{{ selected.reason }}</p></div>
-      <p class="resolution-effect">{{ outcome === 'ACEPTADA' ? 'La aceptación absuelve únicamente la sanción vinculada.' : 'La sanción vinculada se mantiene al rechazar la apelación.' }}</p>
+      <p v-if="!uncertain" class="resolution-effect">{{ outcome === 'ACEPTADA' ? 'La aceptación absuelve únicamente la sanción vinculada.' : 'La sanción vinculada se mantiene al rechazar la apelación.' }}</p>
       <label
         >Fundamento obligatorio<textarea
           v-model="resolution"
           required
           maxlength="2000"
           rows="5"
-          :disabled="sending"
+          :disabled="sending || uncertain"
         />
       </label>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
-      <p v-if="uncertain" class="error">
-        Resultado incierto. No vuelvas a resolver sin consultar el estado.
+      <p v-if="uncertain" role="status">
+        {{ verification.loading.value ? 'Verificando la resolución…' : 'No se confirmó la resolución. Puedes consultar el estado sin repetirla.' }}
       </p>
       <div class="row">
-        <button type="button" :disabled="sending" @click="selected = null">Cerrar</button
-        ><button :class="outcome === 'ACEPTADA' ? 'primary' : 'reject-action'" :disabled="sending || uncertain || !resolution.trim()">
+        <button type="button" :disabled="sending || verification.loading.value" @click="selected = null">Cerrar</button>
+        <button v-if="uncertain" type="button" class="primary" :disabled="verification.loading.value" @click="verifyResolution">Consultar estado de la apelación</button>
+        <button v-else :class="outcome === 'ACEPTADA' ? 'primary' : 'reject-action'" :disabled="sending || !resolution.trim()">
           Confirmar resolución
         </button>
       </div>
@@ -135,37 +187,31 @@ async function confirm() {
   </section>
 </template>
 <style scoped>
-.appeals-heading { margin-bottom: 28px; }
-.appeals-heading h1 { margin-bottom: 8px; letter-spacing: -.025em; }
-.appeals-heading p { font-size: 14px; }
-.appeals-filters { align-items: end; padding: 16px 20px; }
-.appeals-filters label { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: #64748b; }
-.appeals-filters strong { margin-left: auto; align-self: center; font-size: 12px; color: #64748b; }
-.inbox-intro { display: flex; align-items: center; gap: 12px; padding: 24px; color: #64748b; font-size: 14px; }
-.appeals-list { display: grid; gap: 20px; }
-.appeal-card { padding: 28px 32px; margin: 0; border-radius: 16px; box-shadow: 0 1px 3px #0f172a08; }
-.appeal-card.resolved { background: #fcfcfd; }
-.appeal-card-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
-.appeal-card-heading h2 { margin: 0 0 4px; font-size: 20px; }
+.application .appeals-results { margin: 0 0 8px; }
+.appeals-filters { padding: 12px 16px; }
+.appeals-filters label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: #475569; }
+.appeals-list { display: grid; gap: 12px; }
+.application .appeal-card { padding: 14px 16px; margin: 0; border-radius: 12px; overflow-wrap: anywhere; }
+.appeal-card-heading { display: flex; align-items: start; justify-content: space-between; gap: 8px 16px; }
+.appeal-card-heading h3 { margin: 0 0 2px; font-size: 16px; font-weight: 700; }
 .appeal-card-heading > div { min-width: 0; }
-.appeal-card-heading p { font-size: 12px; }
-.appeal-metadata { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 24px 0; padding: 16px; border: 1px solid #f1f5f9; border-radius: 12px; background: #f8fafc; }
-.appeal-metadata span, .appeal-argument h3, .appeal-resolution h3 { font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: .06em; }
-.appeal-metadata p { margin-top: 6px; font-size: 13px; }
-.appeal-argument { padding: 20px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; }
-.appeal-argument p { border-left: 4px solid #cbd5e1; padding-left: 16px; margin-top: 12px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; font-style: italic; color: #475569; }
-.appeal-resolution { margin-top: 16px; font-size: 14px; white-space: pre-wrap; }
-.appeal-reference { margin: 16px 0; font-size: 11px; color: #64748b; }
-.sanction-query { margin: 16px 0; font-size: 12px; color: #1e3a5f; }
-.sanction-query > summary { cursor: pointer; font-weight: 600; }
-.appeal-actions { display: flex; justify-content: end; gap: 12px; border-top: 1px solid #f1f5f9; padding-top: 20px; }
-.appeal-actions button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; padding: 12px 24px; border-radius: 10px; }
-.appeals-page .reject-action { color: #dc2626; border-color: #fecaca; background: #fff; }
-.resolution-form .reject-action { background: #dc2626; border-color: #dc2626; color: white; }
-.resolution-form label { font-size: 12px; font-weight: 700; color: #64748b; }
-.resolution-form textarea { width: 100%; margin-top: 8px; }
-.resolution-form .row { justify-content: end; border-top: 1px solid #e2e8f0; padding-top: 16px; }
-.resolution-effect { font-size: 12px; line-height: 1.6; color: #64748b; }
-@media (max-width: 1023px) { .appeal-card { padding: 18px; } .appeal-card-heading h2 { font-size: 15px; } .appeal-metadata { margin: 14px 0; padding: 12px; grid-template-columns: 1fr; gap: 0; } .appeal-metadata > div:nth-child(2) { display: none; } .appeal-metadata p { font-size: 11px; } .appeal-argument { padding: 14px; } .appeal-argument p { font-size: 13px; } .appeal-actions button { flex: 1; padding: 10px; font-size: 12px; } }
-@media (max-width: 375px) { .appeal-metadata { grid-template-columns: 1fr; } .appeal-card-heading { flex-wrap: wrap; gap: 8px; } .appeals-filters strong { margin-left: 0; } }
+.appeal-card-heading > .status-badge { flex-shrink: 0; }
+.appeal-card-heading p, .appeal-metadata, .appeal-resolution time { font-size: 13px; color: #475569; }
+.appeal-card .appeal-metadata { margin: 6px 0 10px; }
+.appeal-argument { border-left: 2px solid #cbd5e1; padding: 2px 0 2px 10px; }
+.appeal-argument :is(h3, h4), .appeal-resolution h4 { font-size: 14px; font-weight: 700; color: #1e293b; }
+.appeal-argument p, .appeal-resolution p { margin-top: 4px; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.appeal-resolution { margin-top: 12px; }
+.sanction-query { margin-top: 10px; font-size: 14px; }
+.sanction-query > summary { cursor: pointer; color: #1e3a5f; font-weight: 600; width: fit-content; }
+.sanction-query[open] > summary { margin-bottom: 8px; }
+.appeal-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; border-top: 1px solid #e2e8f0; margin-top: 12px; padding-top: 8px; }
+.appeal-actions button { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 40px; font-size: 13px; font-weight: 700; padding: 8px 12px; }
+.appeals-page .reject-action { color: #991b1b; border-color: #fecaca; background: #fff; }
+.resolution-form .reject-action { background: #b91c1c; border-color: #b91c1c; color: white; }
+.resolution-form label { font-size: 14px; font-weight: 700; color: #475569; }
+.resolution-form textarea { display: block; width: 100%; margin-top: 6px; }
+.resolution-form .row { justify-content: end; border-top: 1px solid #e2e8f0; padding-top: 12px; }
+.resolution-effect { font-size: 14px; color: #475569; }
+@media (max-width: 600px) { .appeal-actions button { flex: 1; } }
 </style>

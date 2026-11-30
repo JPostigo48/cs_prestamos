@@ -3,13 +3,16 @@ import { ApiError } from '../../../shared/api/client'
 import { guardedMutation, pendingMutation } from '../../../shared/api/mutation-guard'
 import { shallowReactive } from 'vue'
 import type { Loan } from '../../loans/api/loans-api'
+import { readLoanEligibility } from './loan-eligibility'
 export type { Loan } from '../../loans/api/loans-api'
+export type { LoanEligibility } from './loan-eligibility'
 
 export interface UserProfile {
   id: string
   name: string
   userType: 'ESTUDIANTE' | 'DOCENTE' | 'ADMINISTRATIVO'
   institutionalId: string | null
+  phone?: string | null
   hasCurrentAffiliation: boolean
   trustPercentage: number
 }
@@ -18,11 +21,6 @@ export interface TrustProfile {
   percentage: number
   level: 'CRITICO' | 'EN_OBSERVACION' | 'CONFIABLE' | 'EXCELENTE'
   currentlyPenalized: boolean
-}
-export interface LoanEligibility {
-  userId: string
-  enabled: boolean
-  reasons?: string[]
 }
 export interface Sanction {
   id: string
@@ -38,10 +36,10 @@ export const getUser = (id: string, signal?: AbortSignal) =>
   authenticatedRequest<UserProfile>('/users/' + encodeURIComponent(id), { signal })
 export const getTrust = (id: string, signal?: AbortSignal) =>
   authenticatedRequest<TrustProfile>('/users/' + encodeURIComponent(id) + '/trust', { signal })
-export const getEligibility = (id: string, signal?: AbortSignal) =>
-  authenticatedRequest<LoanEligibility>('/users/' + encodeURIComponent(id) + '/loan-eligibility', {
+export const getEligibility = async (id: string, signal?: AbortSignal) =>
+  readLoanEligibility(await authenticatedRequest<unknown>('/users/' + encodeURIComponent(id) + '/loan-eligibility', {
     signal,
-  })
+  }), id)
 export const getSanctions = (id: string, signal?: AbortSignal) =>
   authenticatedRequest<Sanction[]>('/users/' + encodeURIComponent(id) + '/sanctions', { signal })
 export const getHistory = (id: string, signal?: AbortSignal) =>

@@ -5,6 +5,8 @@ import { load, loadComponent, testEnvironment, session } from './helpers/modules
 import { mount, flush, find, findAll, event, model, text } from './helpers/renderer.mjs'
 const auth = await load('modules/auth/api/auth-api')
 const access = await load('modules/auth/api/access-flows-api')
+const presentation = await load('modules/auth/access-presentation')
+const { ApiError } = await load('shared/api/client')
 const reservations = await load('modules/loans/api/reservations-api')
 const { useRemote } = await load('shared/composables/useRemote')
 const Registration = await loadComponent('modules/auth/pages/RegistrationRequestPage')
@@ -21,6 +23,21 @@ function imageFile(source = png) {
 beforeEach(() => {
   testEnvironment()
   auth.saveSession(session())
+})
+test('acceso y términos: los mensajes operativos no incluyen detalles del servicio ni distinguen cuentas por credenciales', () => {
+  const secret = 'SQL TEST_ONLY /api/auth token'
+  const unauthorized = new ApiError(secret, 401)
+  const forbidden = new ApiError(secret, 403)
+  const unavailable = new ApiError(secret, 503)
+  assert.equal(presentation.loginError(unauthorized), presentation.loginError(forbidden))
+  assert.match(presentation.loginError(unauthorized), /Revisa tu correo y contraseña/)
+  assert.match(presentation.loginError(new ApiError(secret, 429)), /Espera un momento/)
+  assert.match(presentation.googleAccessError(unavailable), /inicia sesión con correo y contraseña/)
+  assert.match(presentation.registrationError(new ApiError(secret, 409)), /consulta.*los términos vigentes/i)
+  assert.match(presentation.termsReadError(secret, 403, 'tus aceptaciones'), /No tienes permiso/)
+  for (const shown of [presentation.loginError(unavailable), presentation.googleAccessError(unavailable), presentation.registrationError(unavailable), presentation.termsReadError(secret, 503, 'los términos'), presentation.termsAcceptanceError(unavailable)]) {
+    assert.doesNotMatch(shown, /TEST_ONLY|SQL|\/api|token/)
+  }
 })
 test('login: 201 válido, no credenciales precargadas ni sesión desde 2xx incompatible', async () => {
   globalThis.fetch = async (url, options) => {
@@ -99,7 +116,8 @@ test('registro público: un formulario, contraseña para todos, imagen y aceptac
   try {
     assert.equal(findAll(app.root, node => node.tag === 'form').length, 1)
     assert.equal(calls.length, 0)
-    assert.match(text(app.root), /Argon2id/)
+    assert.match(text(app.root), /ni se les enviará/)
+    assert.doesNotMatch(text(app.root), /Argon2id/)
     assert.match(text(app.root), /carné o constancia de matrícula vigente/)
     assert.match(text(app.root), /no será visible para operadores ni administradores/)
     const inputs = findAll(app.root, node => node.tag === 'input')
@@ -140,7 +158,8 @@ test('registro público: un formulario, contraseña para todos, imagen y aceptac
     assert.equal(sent.length, 1)
     assert.equal(sent[0].url, '/api/auth/registration-requests')
     assert.deepEqual(JSON.parse(sent[0].options.body), { name: 'Solicitante público', email: 'user@unsa.edu.pe', password: 'ClaveElegida-2026!', userType: 'ESTUDIANTE', institutionalId: 'DOC-123', phone: '999123456', evidence: [png], termsVersionId: terms.id })
-    assert.match(text(app.root), /PENDIENTE/)
+    assert.match(text(app.root), /pendiente de revisión.*Aún no puedes iniciar sesión/)
+    assert.doesNotMatch(text(app.root), /public-registration/)
     assert.equal(password.value, '')
     assert.equal(auth.getSession(), null)
     await event(find(app.root, 'form'), 'submit')
@@ -224,7 +243,7 @@ test('imagen: cambiar o cancelar una selección invalida una lectura anterior a�
     await event(input, 'change', { target: { files: [{ ...imageFile(), type: 'image/svg+xml' }] } })
     resolveDecode(); await readingAgain
     assert.equal(find(app.root, 'img'), undefined)
-    assert.match(text(app.root), /PNG o JPEG válida/)
+    assert.match(text(app.root), /Selecciona una imagen PNG\/JPEG de hasta 60 KiB o un PDF de hasta 10 MiB/)
   } finally { app.unmount(); globalThis.Image = previousImage }
 })
 

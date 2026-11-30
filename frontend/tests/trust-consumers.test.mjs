@@ -81,10 +81,12 @@ test('H3: consumidor y detalle separan antecedente inicial de total efectivo/nom
   try {
     await flush()
     assert.match(text(app.root), /Antecedente inicial.*5 % → 0 %/)
-    assert.match(text(app.root), /Consecuencia actual acumulada · GRAVE/)
+    assert.match(text(app.root), /Consecuencia actual acumulada · Grave/)
     assert.match(text(app.root), /Objetivo nominal: 30 puntos · Descuento efectivo total: 25 puntos/)
     assert.match(text(app.root), /Suspensión acumulada: 30 días/)
     assert.match(text(app.root), /Historial de ajustes \(3\)/)
+    assert.match(text(app.root), /Grave.*Versión 3.*Descuento aplicado/)
+    assert.doesNotMatch(text(app.root), /version-grave|version-1|adjustment-[0-9]/)
     assert.match(text(app.root), /Sanción absuelta/)
   } finally { app.unmount() }
   assert.equal(contracts.validSanctionDetail(sanction({ current: null })), true)
@@ -193,7 +195,7 @@ test('trust: consulta de mis apelaciones pagina, muestra resolución y vacío', 
   try {
     await flush(); assert.equal(calls.length, 1)
     assert.match(text(app.root), /Decisión real/)
-    await event(find(app.root, 'button', 'Siguiente'), 'click')
+    await event(findAll(app.root, n => n.tag === 'button' && n.props['aria-label'] === 'Página siguiente')[0], 'click')
     assert.ok(calls[1].includes('page=2'))
     assert.match(text(app.root), /No hay apelaciones/)
   } finally { app.unmount() }
@@ -231,7 +233,8 @@ test('trust: formulario administrativo selecciona regla real y omite fechas y po
     await flush()
     await event(find(app.root, 'button', 'Suspender'), 'click')
     assert.equal(findAll(app.root, n => n.tag === 'input' && n.props.type === 'datetime-local').length, 0)
-    await event(find(app.root, 'button', 'Consultar reglas'), 'click')
+    assert.equal(calls.filter(c => c.url.endsWith('/rules/active')).length, 1)
+    assert.equal(calls.filter(c => c.url.endsWith('/sanctions')).length, 0)
     const form = findAll(app.root, n => n.tag === 'form').find(n => text(n).includes('Suspender usuario'))
     await model(find(form, 'select'), ruleId)
     await model(find(form, 'textarea'), 'Motivo acreditado')
@@ -249,11 +252,113 @@ test('trust: OPERADOR consulta apelaciones pero no obtiene controles de resoluci
   globalThis.fetch = async url => Response.json(url.includes('/appeals?') ? page([appeal()]) : url.endsWith('/sanctions') ? [] : user)
   const app = mount(Appeals)
   try {
-    await event(find(app.root, 'form'), 'submit')
+    await flush()
     assert.match(text(app.root), /Revisión solicitada/)
     assert.equal(find(app.root, 'button', 'Aprobar apelación'), undefined)
     assert.equal(find(app.root, 'button', 'Rechazar'), undefined)
   } finally { app.unmount() }
   const actions = mount(Actions, { user })
   try { await flush(); assert.equal(find(actions.root, 'button', 'Confirmar solicitud de suspensión'), undefined) } finally { actions.unmount() }
+})
+
+test('trust: detalle administrativo solo al expandir, deduplicado y cancelado al cambiar de filtro', async () => {
+  const payload = sanction()
+  const rows = [appeal({ id: 'appeal-lazy-a', sanctionId: payload.id }), appeal({ id: 'appeal-lazy-b', sanctionId: payload.id })]
+  const list = [], reads = []
+  let finish
+  globalThis.fetch = async (url, options) => {
+    if (url.includes('/sanctions/')) {
+      reads.push(options.signal)
+      return new Promise(resolve => { finish = () => resolve(Response.json(payload)) })
+    }
+    if (url.includes('/users/')) return Response.json(user)
+    list.push(String(url)); return Response.json(page(url.includes('RECHAZADA') ? [] : rows))
+  }
+  const app = mount(Appeals)
+  try {
+    await flush(); assert.equal(list.length, 1); assert.equal(reads.length, 0)
+    const details = findAll(app.root, n => n.tag === 'details')
+    for (const node of details) await event(node, 'toggle', { currentTarget: { open: true } })
+    assert.equal(reads.length, 1)
+    await model(find(app.root, 'select'), 'RECHAZADA')
+    assert.equal(list.length, 2); assert.equal(reads[0].aborted, true)
+    finish(); await flush()
+    assert.match(text(app.root), /No hay apelaciones/)
+    assert.doesNotMatch(text(app.root), /Motivo registrado|appeal-lazy/)
+  } finally { app.unmount() }
+})
+
+test('trust: sanciones se leen al activar la sección y el detalle denegado no habilita el levantamiento', async () => {
+  const active = sanction({ status: 'ACTIVA' })
+  const calls = []
+  let allowed = false
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url: String(url), method: options.method })
+    if (url.includes('/auth/accounts')) return Response.json({ items: [] })
+    if (url.endsWith('/sanctions')) return Response.json([active])
+    if (url.includes('/sanctions/') && options.method === 'GET') {
+      return allowed ? Response.json(active) : Response.json({ message: 'Denegado' }, { status: 403 })
+    }
+    return Response.json({ ...active, status: 'FINALIZADA' })
+  }
+  const app = mount(Actions, { user })
+  try {
+    await flush(); assert.equal(calls.filter(c => c.url.includes('/sanctions')).length, 0)
+    await event(findAll(app.root, n => n.tag === 'button' && text(n).trim() === 'Sanciones')[0], 'click')
+    assert.equal(calls.filter(c => c.url.endsWith('/sanctions')).length, 1)
+    assert.equal(calls.filter(c => c.url.includes('/sanctions/')).length, 0)
+    const form = findAll(app.root, n => n.tag === 'form').find(n => text(n).includes('Levantar sanción'))
+    await model(find(form, 'select'), active.id)
+    await model(find(form, 'textarea'), 'Fundamento suficiente')
+    assert.match(text(form), /Acceso denegado/)
+    assert.equal(find(form, 'button', 'Confirmar levantamiento').props.disabled, true)
+    await event(form, 'submit')
+    assert.equal(calls.filter(c => c.method !== 'GET').length, 0)
+    allowed = true
+    await event(find(form, 'button', 'Volver a intentar'), 'click')
+    assert.equal(find(form, 'button', 'Confirmar levantamiento').props.disabled, false)
+    await event(form, 'submit'); await event(form, 'submit')
+    assert.equal(calls.filter(c => c.method !== 'GET').length, 1)
+    assert.match(text(app.root), /no restituye confianza/)
+  } finally { app.unmount() }
+})
+
+test('trust: un resultado incierto no vuelve a escribir y solo se confirma con la misma apelación resuelta', async () => {
+  const row = appeal({ id: 'appeal-uncertain-ui', sanctionId: ruleId })
+  let writes = 0, checks = 0, resolved = false
+  globalThis.fetch = async (url, options) => {
+    if (options.method === 'PATCH') {
+      writes++
+      return Response.json({ message: 'No se confirmó la resolución' }, { status: 500 })
+    }
+    if (url.includes('/users/')) return Response.json({ message: 'No autorizado' }, { status: 403 })
+    if (url.includes('sanctionId=')) {
+      checks++
+      if (checks === 1) return Response.json({ message: 'No autorizado' }, { status: 403 })
+      if (checks === 2) return Response.json(page([row]))
+      resolved = true
+      return Response.json(page([{ ...row, status: 'ACEPTADA', resolution: 'Resolución verificada' }]))
+    }
+    return Response.json(page(resolved ? [] : [row]))
+  }
+  const app = mount(Appeals)
+  try {
+    await flush()
+    assert.match(text(app.root), /Titular no disponible/)
+    assert.doesNotMatch(text(app.root), new RegExp(userId))
+    await event(find(app.root, 'button', 'Aprobar apelación'), 'click')
+    const form = find(find(app.root, 'dialog'), 'form')
+    await model(find(form, 'textarea'), 'Motivo de decisión')
+    await event(form, 'submit'); await event(form, 'submit')
+    for (const expectation of [/Acceso denegado/, /La consulta no confirmó/]) {
+      await event(find(app.root, 'button', 'Consultar estado de la apelación'), 'click')
+      assert.match(text(app.root), expectation)
+    }
+    await event(find(find(app.root, 'dialog'), 'button', 'Cerrar'), 'click')
+    assert.equal(find(app.root, 'button', 'Aprobar apelación'), undefined)
+    await event(find(app.root, 'button', 'Ver resultado incierto'), 'click')
+    await event(find(app.root, 'button', 'Consultar estado de la apelación'), 'click')
+    assert.match(text(app.root), /Resolución verificada: Aceptada/)
+    assert.equal(writes, 1); assert.equal(checks, 3)
+  } finally { app.unmount() }
 })

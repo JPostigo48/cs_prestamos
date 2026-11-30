@@ -21,6 +21,7 @@ import { useRoute, useRouter } from 'vue-router'
 import LoginForm from '../components/RealLoginForm.vue'
 import { authenticate, saveSession } from '../api/auth-api'
 import { safeDestination } from '../access-policy'
+import { loginError } from '../access-presentation'
 
 const router = useRouter()
 const route = useRoute()
@@ -38,7 +39,7 @@ async function signIn(): Promise<void> {
     saveSession(session)
     await router.replace(safeDestination(route.query.redirect, session.user.role))
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'No se pudo iniciar sesión.'
+    error.value = loginError(cause)
   } finally {
     loading.value = false
   }
@@ -67,7 +68,7 @@ async function signIn(): Promise<void> {
   .login-card {
     width: 100%;
     max-width: 480px;
-    min-height: min(900px, calc(100dvh - 48px));
+    min-height: 0;
     overflow: hidden;
     border: 1px solid #e2e8f0;
     border-radius: 28px;

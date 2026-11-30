@@ -15,28 +15,32 @@ const resource = inventoryResource(true, { id: 'admin-visual-resource', nombre: 
 const category = { id: 'cat', nombre: 'Electrónicos', tiempoMaximoPrestamoDias: 1, tiempoMaximoPrestamoHoras: 24 }
 beforeEach(() => { testEnvironment(); auth.saveSession(session('ADMINISTRADOR')) })
 
-test('usuarios: conserva filtros exactos, búsqueda local, paginación y no inventa cuentas', async () => {
+test('usuarios: conserva filtros exactos, búsqueda local, paginación y no inventa cuentas', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls = []
   globalThis.fetch = async url => { calls.push(String(url)); return Response.json({ items: [user], total: 41 }) }
   const app = mount(Users)
   try {
     await flush()
-    assert.match(text(app.root), /Gestión de Usuarios/)
+    assert.equal(findAll(app.root, n => n.tag === 'h1').length, 0)
+    assert.equal(find(app.root, 'a', 'Solicitudes y alta de cuentas').props.to, '/app/registrations')
     assert.doesNotMatch(text(app.root), /F10|contrato provisional/)
     assert.equal(calls.length, 1)
     const inputs = findAll(app.root, n => n.tag === 'input')
     await model(inputs[0], ' TEST-001 ')
-    await event(find(app.root, 'form'), 'submit')
+    assert.equal(calls.length, 1)
+    t.mock.timers.tick(300); await flush()
     assert.ok(calls.at(-1).includes('institutionalId=TEST-001'))
     await model(inputs[1], 'No coincide')
-    assert.match(text(app.root), /No hay usuarios que coincidan/)
+    t.mock.timers.tick(300); await flush()
+    assert.match(text(app.root), /No hay coincidencias de nombre en esta página/)
     assert.equal(calls.length, 2)
-    await event(find(app.root, 'button', 'Siguiente'), 'click')
+    await event(findAll(app.root, n => n.tag === 'button' && n.props['aria-label'] === 'Página siguiente')[0], 'click')
     assert.ok(calls.at(-1).includes('page=2'))
   } finally { app.unmount() }
 })
 
-test('cuenta y rol: consulta a demanda, permiso confirmado y cambio con accountId', async () => {
+test('cuenta y rol: lectura al abrir el diálogo, permiso confirmado y cambio con accountId', async () => {
   const calls = []
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options })
@@ -47,9 +51,11 @@ test('cuenta y rol: consulta a demanda, permiso confirmado y cambio con accountI
   const app = mount(Actions, { user })
   try {
     await flush()
-    assert.ok(!calls.some(c => c.url.includes('/auth/accounts')))
+    assert.equal(calls.filter(c => c.url.includes('/auth/accounts')).length, 1)
+    assert.ok(!calls.some(c => c.url.includes('/sanctions') || c.url.includes('/rules')))
+    assert.match(text(app.root), /visual@example.invalid/)
+    assert.doesNotMatch(text(app.root), /admin-visual-account/)
     assert.doesNotMatch(text(app.root), /F10|F11|F12/)
-    await event(find(app.root, 'button', 'Consultar cuenta'), 'click')
     const role = findAll(app.root, n => n.tag === 'select')[0]
     await model(role, 'OPERADOR')
     await event(find(app.root, 'form'), 'submit')
@@ -60,7 +66,7 @@ test('cuenta y rol: consulta a demanda, permiso confirmado y cambio con accountI
   } finally { app.unmount() }
 })
 
-test('apelaciones: bandeja explícita, titular real, resolución con fundamento y lectura posterior', async () => {
+test('apelaciones: bandeja automática, titular real, resolución con fundamento y lectura posterior', async () => {
   const calls = []
   const appeal = { id: 'admin-visual-appeal', violationId: 'violation-real', userId: user.id, sanctionId: null, status: 'PENDIENTE', reason: 'Argumento confirmado', submittedAt: '2026-10-20T10:00:00Z', resolution: null, resolvedAt: null, resolvedByAccountId: null }
   globalThis.fetch = async (url, options) => {
@@ -71,8 +77,9 @@ test('apelaciones: bandeja explícita, titular real, resolución con fundamento 
   }
   const app = mount(Appeals)
   try {
-    await flush(); assert.equal(calls.length, 0)
-    await event(find(app.root, 'form'), 'submit'); await flush()
+    await flush()
+    assert.equal(calls.filter(c => c.url.includes('/appeals?')).length, 1)
+    assert.equal(calls.filter(c => c.url.includes('/sanctions/')).length, 0)
     assert.match(text(app.root), /Usuario confirmado/)
     assert.match(text(app.root), /Argumento del apelante/)
     await event(find(app.root, 'button', 'Aprobar apelación'), 'click')
@@ -98,7 +105,7 @@ test('editor: artículo, ejemplares, accesorios y duración conservan guardados 
   try {
     await flush()
     assert.doesNotMatch(text(app.root), /F07|F13|pendiente de backend/)
-    assert.match(text(app.root), /Duración de la categoría: 1 días/)
+    assert.match(text(app.root), /Duración predeterminada de la categoría: 1 día/)
     await event(find(app.root, 'form'), 'submit')
     assert.equal(calls.filter(c => c.options.method === 'PATCH').length, 1)
     // Guardar ahora reconsulta el detalle: verificar la escritura, no el GET posterior.
@@ -125,6 +132,6 @@ test('ejemplares: no ofrece alterar ocupados y confirma antes de cambiar disponi
     assert.equal(calls.length, 1)
     await event(find(app.root, 'button', 'Confirmar cambio'), 'click')
     assert.equal(calls.filter(c => c.options.method === 'PATCH').length, 1)
-    assert.match(text(app.root), /Estado confirmado/)
+    assert.match(text(app.root), /Ejemplar retenido.*No se ofrecerá para préstamo/)
   } finally { app.unmount() }
 })

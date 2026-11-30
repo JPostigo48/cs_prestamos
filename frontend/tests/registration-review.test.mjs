@@ -19,20 +19,24 @@ const body = () => ({ name: ' Nombre completo ', email: ' USER@UNSA.EDU.PE ', pa
 beforeEach(() => { testEnvironment(); auth.saveSession(session('OPERADOR')); confirmMutation('full-registration') })
 
 for (const role of ['OPERADOR', 'ADMINISTRADOR']) {
-  test(`${role}: empty → new request → same normalized filters refresh without remount; changed filters only one request`, async () => {
+  test(`${role}: vacío, filtro reactivo y debounce sin lecturas duplicadas`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
     auth.saveSession(session(role))
-    let items = [], calls = 0
-    globalThis.fetch = async () => { calls++; return Response.json(page(items)) }
+    let items = [], calls = []
+    globalThis.fetch = async url => { calls.push(String(url)); return Response.json(page(items)) }
     const app = mount(Page)
     try {
-      await flush(); assert.match(text(app.root), /No hay solicitudes/); assert.equal(calls, 1)
+      await flush(); assert.match(text(app.root), /No hay solicitudes/); assert.equal(calls.length, 1)
       items = [item()]
-      await event(find(app.root, 'form'), 'submit')
-      assert.match(text(app.root), /Solicitante request/); assert.equal(calls, 2)
-      await model(find(app.root, 'input'), ' DOC-1 ')
-      await event(find(app.root, 'form'), 'submit'); assert.equal(calls, 3)
-      await model(find(app.root, 'input'), 'DOC-1')
-      await event(find(app.root, 'form'), 'submit'); assert.equal(calls, 4)
+      const input = find(app.root, 'input')
+      await model(input, 'D'); await model(input, 'DOC-'); await model(input, ' DOC-1 ')
+      assert.equal(calls.length, 1)
+      t.mock.timers.tick(300); await flush()
+      assert.match(text(app.root), /Solicitante request/); assert.equal(calls.length, 2)
+      assert.match(calls[1], /institutionalId=DOC-1&page=1&limit=20/)
+      await model(input, 'DOC-1'); t.mock.timers.tick(300); await flush(); assert.equal(calls.length, 2)
+      await model(find(app.root, 'select'), ''); assert.equal(calls.length, 3)
+      assert.doesNotMatch(calls[2], /status=/)
     } finally { app.unmount() }
   })
   test(`${role}: PDF error outside decision modal, accessible retry, one signature per gesture, renewal and safe native link`, async () => {
@@ -70,7 +74,8 @@ for (const role of ['OPERADOR', 'ADMINISTRADOR']) {
     } finally { app.unmount() }
   })
 }
-test('changing pages aborts old request; late responses cannot mix items from different queries', async () => {
+test('changing filters aborts old request; late responses cannot mix items from different queries', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   let resolveOld, oldSignal, calls = 0
   globalThis.fetch = async (url, options) => {
     calls++
@@ -80,7 +85,7 @@ test('changing pages aborts old request; late responses cannot mix items from di
   const app = mount(Page)
   try {
     await flush(); await model(find(app.root, 'input'), 'new-filter')
-    await event(find(app.root, 'form'), 'submit')
+    t.mock.timers.tick(300); await flush()
     assert.equal(oldSignal.aborted, true)
     resolveOld(); await flush()
     assert.match(text(app.root), /Solicitante current/); assert.doesNotMatch(text(app.root), /obsolete/)
@@ -92,10 +97,103 @@ test('pagination clears old rows while loading and uses page 2, not mixed pages'
   globalThis.fetch = async url => url.includes('page=2') ? new Promise(resolve => { finish = () => resolve(Response.json(page([item('page-two')], 45, 2))) }) : Response.json(page([item('page-one')], 45))
   const app = mount(Page)
   try {
-    await flush(); const next = event(find(app.root, 'button', 'Siguiente'), 'click'); await flush()
+    await flush(); const next = event(findAll(app.root, n => n.tag === 'button' && n.props['aria-label'] === 'Página siguiente')[0], 'click'); await flush()
     assert.doesNotMatch(text(app.root), /Solicitante page-one/)
-    finish(); await next
-    assert.match(text(app.root), /Solicitante page-two/); assert.match(text(app.root), /página 2/)
+    const step = findAll(app.root, n => n.tag === 'button' && n.props['aria-label'] === 'Página siguiente')[0]
+    assert.equal(step.props['aria-disabled'], true)
+    assert.match(text(app.root), /Página 1.*de 3/)
+    finish(); await next; await flush()
+    assert.match(text(app.root), /Solicitante page-two/); assert.match(text(app.root), /Página 2.*de 3/)
+  } finally { app.unmount() }
+})
+test('la revisión usa el total revalidado y ofrece salida si la página queda fuera de rango', async () => {
+  const calls = []
+  let reviewed = false
+  globalThis.fetch = async (url, options) => {
+    calls.push([String(url), options.method])
+    if (options.method === 'POST') {
+      reviewed = true
+      return Response.json({ ...item('second'), status: 'RECHAZADA' })
+    }
+    if (url.includes('page=2')) return Response.json(page(reviewed ? [] : [item('second')], reviewed ? 20 : 21, 2))
+    return Response.json(page([item('first')], reviewed ? 20 : 21))
+  }
+  const app = mount(Page)
+  try {
+    await flush()
+    await event(findAll(app.root, n => n.props['aria-label'] === 'Página siguiente')[0], 'click')
+    await event(find(app.root, 'button', 'Rechazar'), 'click')
+    await event(find(find(app.root, 'dialog'), 'form'), 'submit')
+    assert.match(text(app.root), /Página 2.*fuera de rango/)
+    assert.match(text(app.root), /Solicitudes\s+\(20\)/)
+    assert.equal(calls.filter(([, method]) => method === 'POST').length, 1)
+    await event(find(app.root, 'button', 'Volver a la primera página'), 'click')
+    assert.match(calls.at(-1)[0], /page=1/)
+    assert.match(text(app.root), /Solicitante first/)
+    assert.equal(find(app.root, 'nav'), undefined)
+  } finally { app.unmount() }
+})
+test('aprobación incierta no se reenvía al reabrir; un 403 o una fila pendiente no confirman el resultado', async () => {
+  const request = { ...item('request-uncertain'), name: 'Solicitante de prueba' }
+  let write = 0, reads = 0
+  globalThis.fetch = async (url, options) => {
+    if (options.method === 'POST') {
+      write++
+      return Response.json({ message: 'Resultado no confirmado' }, { status: 503 })
+    }
+    reads++
+    if (reads === 2) return Response.json({ message: 'No permitido' }, { status: 403 })
+    return Response.json(page(reads === 4 ? [{ ...request, status: 'APROBADA' }] : reads > 4 ? [] : [request]))
+  }
+  const app = mount(Page)
+  try {
+    await flush()
+    await event(find(app.root, 'button', 'Aprobar vinculación'), 'click')
+    const dialog = find(app.root, 'dialog')
+    await event(find(dialog, 'form'), 'submit')
+    await event(find(dialog, 'form'), 'submit')
+    for (const expectation of [/Acceso denegado/, /La consulta no confirmó/]) {
+      await event(find(dialog, 'button', 'Consultar estado de la solicitud'), 'click')
+      assert.match(text(dialog), expectation)
+    }
+    await event(find(dialog, 'button', 'Cerrar'), 'click')
+    assert.equal(find(app.root, 'button', 'Aprobar vinculación'), undefined)
+    assert.equal(find(app.root, 'button', 'Rechazar'), undefined)
+    await event(find(app.root, 'button', 'Ver resultado incierto'), 'click')
+    await event(find(app.root, 'button', 'Consultar estado de la solicitud'), 'click')
+    assert.match(text(app.root), /Estado verificado: solicitud aprobada/)
+    assert.equal(write, 1)
+    assert.equal(reads, 5)
+  } finally { app.unmount() }
+})
+test('aprobar evidencia utilizable envía una sola decisión y confirma la cuenta sin exponer identificadores internos', async () => {
+  const id = '123e4567-e89b-42d3-a456-426614174089'
+  const request = { ...item(id), name: 'Solicitante de prueba', evidence: [{ information: png }] }
+  const calls = []
+  let finish
+  globalThis.fetch = async (url, options) => {
+    calls.push([String(url), options.method])
+    if (options.method === 'POST') return new Promise(resolve => {
+      finish = () => resolve(Response.json({ request: { ...request, status: 'APROBADA' }, user: { id: 'new-user' } }))
+    })
+    return Response.json(page(finish ? [] : [request]))
+  }
+  const app = mount(Page)
+  try {
+    await flush()
+    assert.equal(find(app.root, 'img').props.src, png)
+    await event(find(app.root, 'button', 'Aprobar vinculación'), 'click')
+    const modal = find(app.root, 'dialog')
+    assert.match(text(modal), /DOC-1.*crea el usuario y su cuenta/)
+    assert.doesNotMatch(text(modal), new RegExp(id))
+    const form = find(modal, 'form')
+    const first = event(form, 'submit'); await flush()
+    await event(form, 'submit')
+    finish(); await first
+    assert.equal(calls.filter(([, method]) => method === 'POST').length, 1)
+    assert.ok(calls.some(([url]) => url.endsWith('/approve')))
+    assert.match(text(app.root), /Solicitud aprobada: Solicitante de prueba.*Ya puede iniciar sesión/)
+    assert.doesNotMatch(text(app.root), /new-user|Crear cuenta de acceso|base64/)
   } finally { app.unmount() }
 })
 test('PDF signature canceled by refresh, no stale link or error; rejection still works while signing', async () => {

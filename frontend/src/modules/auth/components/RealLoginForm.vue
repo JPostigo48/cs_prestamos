@@ -1,18 +1,18 @@
 <template>
   <div class="flex h-full min-h-0 flex-col bg-white text-slate-900">
-    <header class="shrink-0 rounded-b-[28px] bg-[#1e3a5f] px-6 py-7 text-center text-white sm:py-8">
-      <img src="/logo.png" alt="" class="mx-auto h-20 w-20 object-contain sm:h-24 sm:w-24" />
-      <h1 class="mt-2 text-xl font-bold tracking-tight sm:text-2xl">CS Préstamos</h1>
+    <header class="shrink-0 rounded-b-[28px] bg-[#1e3a5f] px-5 py-4 text-center text-white sm:py-5">
+      <img src="/logo.png" alt="" class="mx-auto h-14 w-14 object-contain sm:h-16 sm:w-16" />
+      <h1 class="mt-1 text-xl font-bold tracking-tight sm:text-2xl">CS Préstamos</h1>
       <p class="mt-1 text-xs text-blue-100 sm:text-sm">Escuela de Ciencias de la Computación</p>
     </header>
 
-    <main class="flex flex-1 flex-col justify-center px-7 py-7 sm:px-10">
+    <main class="flex flex-1 flex-col px-7 py-6 sm:px-10">
       <div class="text-center">
         <h2 class="text-2xl font-bold">Inicia sesión</h2>
         <p class="mt-1 text-sm text-slate-500">Usa tu cuenta institucional</p>
       </div>
 
-      <div class="mt-7 space-y-5">
+      <div class="mt-5 space-y-4">
         <button
           type="button"
           :disabled="loading"
@@ -73,7 +73,7 @@
               />
               <button
                 type="button"
-                class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800"
+                class="absolute inset-y-0 right-0 grid min-w-11 place-items-center rounded-r-xl text-slate-500 hover:text-slate-800 focus-visible:outline-2 focus-visible:outline-blue-600"
                 :aria-label="passwordVisible ? 'Ocultar contraseña' : 'Mostrar contraseña'"
                 @click="passwordVisible = !passwordVisible"
               >
@@ -99,7 +99,7 @@
 
         <button
           type="button"
-          class="w-full text-center text-sm font-medium text-blue-600 hover:underline"
+          class="min-h-11 w-full text-center text-sm font-medium text-blue-700 hover:underline"
           @click="emit('register')"
         >
           ¿No tienes cuenta? Solicita tu registro
@@ -107,11 +107,6 @@
       </div>
     </main>
 
-    <footer
-      class="shrink-0 border-t border-slate-100 px-5 py-3 text-center text-[11px] leading-relaxed text-slate-500"
-    >
-      CS Préstamos · Escuela de Ciencias de la Computación
-    </footer>
   </div>
 </template>
 

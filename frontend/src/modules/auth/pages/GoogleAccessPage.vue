@@ -3,15 +3,11 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { startGoogle, finishGoogle } from '../api/access-flows-api'
 import { saveSession } from '../api/auth-api'
-import { ApiError } from '../../../shared/api/client'
-import { errorMessage } from '../../../shared/composables/useRemote'
+import { googleAccessError } from '../access-presentation'
 const email = ref(''),
   error = ref(''),
   sending = ref(false)
 const router = useRouter()
-const googleError = (cause: unknown) => cause instanceof ApiError && cause.status === 503
-  ? 'El acceso con Google no está disponible o no está configurado. Usa correo y contraseña o contacta con el personal.'
-  : errorMessage(cause)
 onMounted(async () => {
   const query = new URLSearchParams(window.location.search)
   const code = query.get('code'), state = query.get('state')
@@ -23,7 +19,7 @@ onMounted(async () => {
     const session = await finishGoogle(code, state)
     saveSession(session)
     await router.replace('/app')
-  } catch (cause) { error.value = googleError(cause) }
+  } catch (cause) { error.value = googleAccessError(cause) }
   finally { sending.value = false }
 })
 async function submit() {
@@ -34,7 +30,7 @@ async function submit() {
     const result = await startGoogle(email.value.trim())
     window.location.assign(result.authorizationUrl)
   } catch (cause) {
-    error.value = googleError(cause)
+    error.value = googleAccessError(cause)
   } finally {
     sending.value = false
   }
