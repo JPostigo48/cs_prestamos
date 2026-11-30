@@ -17,12 +17,12 @@ for (const [diagnostic, message] of [
     globalThis.fetch = async () => new Response(serialized, { status: 503 })
     await assert.rejects(apiRequest('/loans/loan/return'), error => {
       assert.ok(error instanceof ApiError)
+      assert.equal(errorMessage(error), 'No se pudo completar la solicitud. Vuelve a intentarlo más tarde.')
       assert.equal(error.status, 503)
       assert.equal(error.code, 'SCHEMA_CAPABILITY_UNAVAILABLE')
       assert.equal(error.operation, 'loans.close')
       assert.equal(error.diagnostic, diagnostic)
       assert.equal(error.message, 'La operación no está disponible temporalmente. Intente nuevamente más tarde. [SCHEMA_CAPABILITY_UNAVAILABLE: loans.close]')
-      assert.equal(errorMessage(error), error.message)
       return true
     })
   })

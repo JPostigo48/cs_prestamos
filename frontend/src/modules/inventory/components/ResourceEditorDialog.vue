@@ -61,8 +61,8 @@ async function save() {
           ? { descripcion: null }
           : {}),
     }, { descriptiveOnly: !!id.value && descriptiveOnly.value })
-    id.value = result.id
-    await details.refresh()
+    if (id.value === result.id) await details.refresh()
+    else id.value = result.id // El nuevo ID inicia la consulta automáticamente.
     notice.value =
       'Datos básicos confirmados. Ejemplares, accesorios y excepción de duración se guardan por separado.'
     emit('changed')
@@ -89,7 +89,7 @@ async function extra(kind: 'parts' | 'policy') {
       await saveAccessories(id.value, [...existingParts.value, ...names.map(nombre => ({ nombre }))])
       parts.value = ''
       await accessories.refresh()
-      notice.value = 'Accesorios confirmados por el servidor.'
+      notice.value = 'Lista de accesorios guardada.'
     } else {
       if (details.loading.value || details.error.value || !details.data.value)
         throw new Error('Consulta la duración actual antes de modificarla.')
@@ -111,12 +111,13 @@ async function extra(kind: 'parts' | 'policy') {
 <template>
   <ModalDialog
     :title="id ? 'Editar recurso' : 'Nuevo recurso'"
-    :subtitle="resource?.nombre || 'Registra un recurso del catálogo'"
+    :subtitle="resource?.nombre"
     :busy="busy"
     @close="emit('close')"
   >
     <div class="resource-editor">
-    <InventoryCompatibilityNotice :compatibility="compatibility" />
+    <RemoteState v-if="id && section !== 'policy' && (details.loading.value || details.error.value)" :loading="details.loading.value" :error="details.error.value" @retry="details.refresh" />
+    <InventoryCompatibilityNotice v-if="!id || details.data.value" :compatibility="compatibility" management />
     <nav v-if="id" class="editor-tabs" aria-label="Secciones del recurso"><button :aria-pressed="section === 'basic'" :disabled="busy" @click="section = 'basic'"><Package :size="16" aria-hidden="true" /> Recurso</button><button :aria-pressed="section === 'copies'" :disabled="busy" @click="section = 'copies'"><Layers :size="16" aria-hidden="true" /> Ejemplares</button><button :aria-pressed="section === 'parts'" :disabled="busy" @click="section = 'parts'"><ClipboardList :size="16" aria-hidden="true" /> Accesorios</button><button :aria-pressed="section === 'policy'" :disabled="busy" @click="section = 'policy'"><Clock :size="16" aria-hidden="true" /> Duración</button></nav>
     <form v-show="section === 'basic'" class="stack" @submit.prevent="save">
       <fieldset :disabled="busy || !canConfigure" class="basic-fields">
@@ -125,6 +126,7 @@ async function extra(kind: 'parts' | 'policy') {
         <label
           >Categoría<select v-model="categoryId" required :disabled="!!id && descriptiveOnly">
             <option value="">Seleccionar</option>
+            <option v-if="categoryId && !category" :value="categoryId" disabled>Categoría actual no disponible</option>
             <option v-for="item in categories" :key="item.id" :value="item.id" :disabled="item.activo === false">
               {{ item.nombre }}{{ item.activo === false ? ' (inactiva)' : '' }}
             </option>
@@ -132,7 +134,7 @@ async function extra(kind: 'parts' | 'policy') {
         >
         <label class="full-field">Descripción<textarea v-model="description" rows="3" /></label>
         <p v-if="category" class="category-policy full-field"><Clock :size="16" aria-hidden="true" />
-          Duración de la categoría: {{ durationLabel(category) }}. Esta regla se hereda; guardar el recurso no modifica la categoría.
+          Duración predeterminada de la categoría: {{ durationLabel(category) }}.
         </p>
         <button v-if="canConfigure" class="primary full-field" :disabled="sending || !name.trim() || !categoryId || (!descriptiveOnly && category?.activo === false) || (!id && !inventoryActionAllowed(compatibility, 'create'))">
           Guardar datos básicos
@@ -151,23 +153,21 @@ async function extra(kind: 'parts' | 'policy') {
         @changed="emit('changed')"
       /></section>
       <section v-show="section === 'parts'" class="editor-section">
-      <h3>Accesorios actuales</h3>
+      <h3>Partes y accesorios</h3>
       <RemoteState :loading="accessories.loading.value" :error="accessories.error.value" @retry="accessories.refresh">
-        <ul><li v-for="(item, index) in existingParts" :key="item.id">
+        <ul v-if="existingParts.length" class="accessory-fields"><li v-for="(item, index) in existingParts" :key="item.id">
           <label>Nombre del accesorio<input v-model="item.nombre" maxlength="120" :disabled="sending || !canConfigure" /></label>
           <button v-if="canConfigure" type="button" :disabled="sending" :aria-label="'Retirar ' + item.nombre" @click="existingParts.splice(index, 1)">Retirar</button>
         </li></ul>
-        <p v-if="accessories.data.value?.items.length === 0">El servidor confirmó que no hay accesorios.</p>
+        <p v-if="accessories.data.value?.items.length === 0" class="muted">No hay accesorios registrados.</p>
       </RemoteState>
       <p v-if="!canConfigure">Solo un administrador puede modificar accesorios y duración individual.</p>
       <form v-if="canConfigure" class="stack" @submit.prevent="extra('parts')">
-        <h3>Partes y accesorios</h3>
         <label>Nuevos accesorios separados por coma<textarea v-model="parts" :disabled="sending || accessories.loading.value || !!accessories.error.value" /></label>
         <p>
-          Esta acción reemplaza la lista completa. Una lista vacía solicitará
-          retirar los accesorios sin borrar sus referencias históricas.
+          Se guardará la lista completa. Los accesorios que retires dejarán de aparecer en el recurso, pero se conservarán en su historial.
         </p>
-        <button class="primary" :disabled="sending || accessories.loading.value || !!accessories.error.value || !accessories.data.value">Confirmar reemplazo de accesorios</button>
+        <button class="primary" :disabled="sending || accessories.loading.value || !!accessories.error.value || !accessories.data.value">Guardar lista de accesorios</button>
       </form></section>
       <form v-show="section === 'policy'" class="stack editor-section" @submit.prevent="extra('policy')">
         <h3>Duración del préstamo</h3>
@@ -193,18 +193,21 @@ async function extra(kind: 'parts' | 'policy') {
   </ModalDialog>
 </template>
 <style scoped>
-.editor-tabs { display: flex; gap: 4px; padding-bottom: 12px; margin-bottom: 20px; border-bottom: 1px solid #e2e8f0; overflow-x: auto; }
-.editor-tabs button { display: flex; gap: 5px; align-items: center; flex-shrink: 0; font-size: 11px; font-weight: 700; border-color: transparent; padding: 8px; }
+.editor-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; margin-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+.editor-tabs button { display: flex; gap: 5px; align-items: center; font-size: 13px; font-weight: 700; border-color: transparent; padding: 8px; }
 .editor-tabs [aria-pressed='true'] { color: #1e3a5f; background: #e8edf4; }
-.basic-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; border: 0; padding: 0; margin: 0 0 20px; min-width: 0; }
-.basic-fields legend { font-size: 11px; text-transform: uppercase; color: #64748b; font-weight: 800; letter-spacing: .06em; margin-bottom: 16px; }
+.basic-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.basic-fields legend { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
 .resource-editor label { font-size: 12px; color: #64748b; font-weight: 700; }
 .resource-editor :is(input,select,textarea) { display: block; width: 100%; margin-top: 6px; font-weight: 400; }
 .full-field { grid-column: 1 / -1; }
 .category-policy { display: flex; align-items: start; gap: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; font-size: 12px; color: #64748b; line-height: 1.6; }
-.editor-section { margin: 0 0 20px; }
+.editor-section { margin: 0 0 12px; }
 .editor-section h3 { font-size: 15px; font-weight: 800; }
-.editor-section p { font-size: 12px; line-height: 1.6; }
-.resource-editor > button:last-child { width: 100%; background: #f1f5f9; font-weight: 700; }
-@media (max-width: 375px) { .basic-fields { grid-template-columns: minmax(0, 1fr); } }
+.editor-section p { font-size: 13px; line-height: 1.5; }
+.accessory-fields { display: grid; gap: 8px; list-style: none; padding: 0; }
+.accessory-fields li { display: flex; align-items: end; gap: 8px; }
+.accessory-fields label { flex: 1; min-width: 0; }
+.resource-editor > button:last-child { margin-top: 8px; background: #f1f5f9; font-weight: 700; }
+@media (max-width: 480px) { .basic-fields { grid-template-columns: minmax(0, 1fr); } }
 </style>

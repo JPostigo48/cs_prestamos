@@ -39,7 +39,7 @@ test('rehabilitación modal sin selecciones implícitas; exige aptitud/component
     assert.equal(writes.length, 1)
     assert.deepEqual(JSON.parse(writes[0].options.body), { estado: 'DISPONIBLE', verification })
     assert.ok(calls.every(c => !/sanction|trust|suspension/.test(c.url)))
-    assert.match(text(app.root), /No levanta sanciones ni restituye confianza/)
+    assert.match(text(app.root), /No cambia sanciones, niveles de confianza ni la habilitación/)
   } finally { app.unmount() }
 })
 for (const state of ['PRESTADO', 'RESERVADO']) test(`revalidación ${state}: no modifica operación activa`, async () => {

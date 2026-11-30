@@ -102,19 +102,19 @@ for (const staff of [false, true]) test(`reservas ${staff}: actualizar recupera 
     }
     return Response.json({ id: reservation.userId, name: 'Titular' })
   }
-  const app = mount(Reservations, { staff })
+  let app = mount(Reservations, { staff })
   const refresh = async () => {
-    if (staff) await event(find(app.root, 'button', 'Consultar / actualizar reservas'), 'click')
+    if (staff) { app.unmount(); app = mount(Reservations, { staff }) }
     else window.dispatchEvent(new Event('focus'))
     await flush(); await flush()
   }
   const action = () => find(app.root, 'button', staff ? 'Confirmar entrega' : 'Cancelar mi reserva')
   try {
-    if (staff) await refresh(); else { await flush(); await flush() }
+    await flush(); await flush()
     assert.equal(action().props.disabled, true)
     ready = true; await refresh(); assert.equal(action().props.disabled, false)
     fail = true; await refresh(); assert.equal(action().props.disabled, true)
-    assert.match(text(app.root), /Ejemplar c1/)
+    assert.match(text(app.root), /Datos del ejemplar no disponibles/)
     fail = false; await refresh(); assert.equal(action().props.disabled, false)
     assert.ok(reads >= 4); assert.equal(writes, 0)
   } finally { app.unmount() }
@@ -136,15 +136,15 @@ test('operador recupera diálogo abierto al actualizar; resultado incierto conse
   try {
     await flush(); await flush(); await event(find(app.root, 'button', 'Registrar devolución'), 'click'); await flush()
     await model(findAll(app.root, n => n.tag === 'input' && n.props.type === 'radio')[0], 'SANO')
-    assert.equal(find(app.root, 'button', 'Confirmar devolución integral').props.disabled, true)
-    ready = true; await event(find(app.root, 'button', 'Actualizar listas'), 'click'); await flush(); await flush()
-    assert.equal(find(app.root, 'button', 'Confirmar devolución integral').props.disabled, false)
+    assert.equal(find(app.root, 'button', 'Confirmar devolución').props.disabled, true)
+    ready = true; await event(find(app.root, 'button', 'En mora'), 'click'); await event(find(app.root, 'button', 'Activos'), 'click'); await flush(); await flush()
+    assert.equal(find(app.root, 'button', 'Confirmar devolución').props.disabled, false)
     await event(find(find(app.root, 'dialog'), 'form'), 'submit'); await flush()
     const original = loans.getPendingClosure(loan.id)
     assert.ok(original?.requestId); assert.equal(writes, 1)
-    ready = false; await event(find(app.root, 'button', 'Actualizar listas'), 'click'); await flush(); await flush()
-    ready = true; await event(find(app.root, 'button', 'Actualizar listas'), 'click'); await flush(); await flush()
+    ready = false; await event(find(app.root, 'button', 'En mora'), 'click'); await event(find(app.root, 'button', 'Activos'), 'click'); await flush(); await flush()
+    ready = true; await event(find(app.root, 'button', 'En mora'), 'click'); await event(find(app.root, 'button', 'Activos'), 'click'); await flush(); await flush()
     assert.deepEqual(loans.getPendingClosure(loan.id), original); assert.equal(writes, 1)
-    assert.equal(find(app.root, 'button', 'Confirmar devolución integral').props.disabled, true)
+    assert.equal(find(app.root, 'button', 'Confirmar devolución').props.disabled, true)
   } finally { app.unmount(); loans.setPendingReturn(loan.id, false) }
 })

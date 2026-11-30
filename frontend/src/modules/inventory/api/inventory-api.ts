@@ -192,8 +192,8 @@ export function durationLabel(
   category: Pick<Category, 'tiempoMaximoPrestamoHoras' | 'tiempoMaximoPrestamoDias'>,
 ): string {
   return category.tiempoMaximoPrestamoHoras % 24 === 0
-    ? `${category.tiempoMaximoPrestamoHoras / 24} días`
-    : `${category.tiempoMaximoPrestamoHoras} horas`
+    ? `${category.tiempoMaximoPrestamoHoras / 24} ${category.tiempoMaximoPrestamoHoras === 24 ? 'día' : 'días'}`
+    : `${category.tiempoMaximoPrestamoHoras} ${category.tiempoMaximoPrestamoHoras === 1 ? 'hora' : 'horas'}`
 }
 export interface Accessory {
   id: string

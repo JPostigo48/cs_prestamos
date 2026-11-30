@@ -13,6 +13,7 @@ const Editor = await loadComponent('modules/inventory/components/CategoryEditorD
 const Delete = await loadComponent('modules/inventory/components/CategoryDeleteDialog')
 const Page = await loadComponent('modules/inventory/pages/CategoriesPage')
 const Catalog = await loadComponent('modules/inventory/pages/CatalogPage')
+const CategoryIcon = await loadComponent('modules/inventory/components/CategoryIcon')
 const category = { id: 'category', nombre: 'Laboratorio', descripcion: 'Equipos compartidos', activo: true, tiempoMaximoPrestamoDias: 2, tiempoMaximoPrestamoHoras: 48, resourceCount: 2, copyCount: 3 }
 const input = { nombre: category.nombre, descripcion: category.descripcion, activo: true, tiempoMaximoPrestamoDias: 2, tiempoMaximoPrestamoHoras: 48 }
 const policies = { status: 'INCOMPLETE', eligibleForNewOperations: false, termsVersionId: 'terms-version', rulesEditable: false, message: 'Publicación incompleta', policies: [] }
@@ -22,6 +23,22 @@ beforeEach(() => {
   for (const key of [api.categorySaveKey(null, input), api.categorySaveKey(category.id, input), api.categoryDeleteKey(category.id), 'category-active:' + category.id]) guards.confirmMutation(key)
 })
 const numberInput = root => findAll(root, n => n.tag === 'input' && n.props.type === 'number')[0]
+
+test('iconos de categoría decorativos reconocen nombres normalizados, no coincidencias parciales', () => {
+  for (const [name, icon] of [
+    [' HÁRDWARE ', 'cpu'], ['ELECTRÓNICA', 'circuit-board'], ['Redes', 'network'], ['Periféricos', 'keyboard'],
+    ['Realidad   virtual', 'glasses'], ['Consolas y videojuegos', 'gamepad'], ['Videojuegos', 'gamepad'],
+    ['Multimedia', 'image'], ['Juegos de mesa', 'puzzle'], ['Instrumentos musicales', 'eighth-notes'],
+    ['Libros', 'book-open'], ['Libros electrónicos', 'package'], ['Piezas para videojuegos', 'package'], ['constructor', 'package'],
+  ]) {
+    const app = mount(CategoryIcon, { name })
+    try {
+      const svg = find(app.root, 'svg')
+      assert.ok(svg.props.class.split(' ').includes(`lucide-${icon}`), name)
+      assert.equal(svg.props['aria-hidden'], 'true')
+    } finally { app.unmount() }
+  }
+})
 
 test('API: listado completo o activo explícito, CRUD y activación usan contrato y autenticación', async () => {
   const calls = []
@@ -66,7 +83,7 @@ test('formulario crea con horas enteras y cuatro secciones; ninguna política se
   }
   const app = mount(Editor, { category: null, compatibility: compatibility() })
   try {
-    assert.match(text(app.root), /no apta para nuevos préstamos/)
+    assert.match(text(app.root), /Los préstamos se habilitan cuando se publican las políticas/)
     assert.deepEqual(findAll(app.root, n => n.tag === 'nav')[0].children.filter(n => n.tag === 'button').map(text), ['General', 'Préstamos', 'Confianza', 'Sanciones'])
     await model(findAll(app.root, n => n.tag === 'input' && !n.props.type)[0], 'Nueva categoría')
     await event(find(app.root, 'button', 'Préstamos'), 'click')
@@ -74,7 +91,7 @@ test('formulario crea con horas enteras y cuatro secciones; ninguna política se
     await event(find(app.root, 'form'), 'submit'); await flush()
     assert.deepEqual(writes, [{ nombre: 'Nueva categoría', descripcion: null, activo: true, tiempoMaximoPrestamoHoras: 7, tiempoMaximoPrestamoDias: 1 }])
     assert.match(text(app.root), /Categoría confirmada/)
-    assert.match(text(app.root), /No apta para nuevas operaciones/)
+    assert.match(text(app.root), /No admite nuevas operaciones/)
   } finally { app.unmount() }
 })
 
@@ -89,11 +106,14 @@ test('edición muestra umbrales, niveles, versiones y consecuencias SOLO lectura
   try {
     await flush(); await event(find(app.root, 'button', 'Confianza'), 'click')
     assert.match(text(app.root), /Niveles admitidos alto/)
+    assert.match(text(app.root), /Acceso oficial · versión 4/)
+    assert.doesNotMatch(text(app.root), /rule-access|terms-version/)
     assert.equal(find(app.root, 'button', 'Guardar'), undefined)
     await event(find(app.root, 'button', 'Sanciones'), 'click')
     for (const rule of rules.slice(1)) {
       assert.ok(text(app.root).includes(rule.severity)); assert.ok(text(app.root).includes(`−${rule.penaltyPoints} puntos porcentuales`), text(app.root))
       assert.ok(text(app.root).includes(`${rule.suspensionDays} días`)); assert.ok(text(app.root).includes(rule.consequence))
+      assert.ok(!text(app.root).includes(rule.id))
     }
     assert.match(text(app.root), /Más de 0 horas y hasta 1 horas/)
     assert.equal(findAll(app.root, n => n.tag === 'input' && n.style.display !== 'none').length, 2) // solo nombre y duración, no campos de reglas
@@ -134,9 +154,9 @@ for (const empty of [true, false]) test(`borrado ${empty ? 'vacío' : 'con conju
     await flush()
     assert.equal(find(app.root, 'dialog').open, true)
     assert.match(text(app.root), /irreversible/)
-    assert.ok(text(app.root).includes(`Recursos: ${result.resourceCount} · Ejemplares: ${result.copyCount}`))
-    assert.ok(text(app.root).includes(`${result.wouldDelete.resources} recursos, ${result.wouldDelete.copies} ejemplares`))
-    if (!empty) assert.match(text(app.root), /r1, r2/)
+    assert.deepEqual(findAll(app.root, n => n.tag === 'dd').map(text), [result.resourceCount, result.copyCount, result.accessoryIds.length].map(String))
+    assert.match(text(app.root), /se eliminarían la categoría y los recursos/)
+    assert.doesNotMatch(text(app.root), /r1, r2/)
     assert.deepEqual(calls, [['/api/inventory/categories/category/deletion-preview', 'GET']])
     await event(find(app.root, 'button', 'Eliminar definitivamente'), 'click')
     assert.deepEqual(calls.at(-1), ['/api/inventory/categories/category', 'DELETE'])
@@ -151,7 +171,7 @@ test('historial bloquea eliminación, explica dependencia y ofrece desactivar si
   }
   const app = mount(Delete, { category })
   try {
-    await flush(); assert.match(text(app.root), /prestamos \(1\): Historia protegida/)
+    await flush(); assert.match(text(app.root), /Dependencias que impiden eliminar.*Préstamos: 1/)
     assert.equal(find(app.root, 'button', 'Eliminar definitivamente').props.disabled, true)
     await event(find(app.root, 'button', 'Eliminar definitivamente'), 'click')
     assert.equal(calls.length, 1)
@@ -169,7 +189,7 @@ for (const status of [404, 409, 500, 0]) test(`DELETE ${status}: conserva contex
   const app = mount(Delete, { category })
   try {
     await flush(); await event(find(app.root, 'button', 'Eliminar definitivamente'), 'click')
-    assert.match(text(app.root), /Se conserva el contexto/)
+    assert.match(text(app.root), /última consulta informativa; puede estar desactualizada/)
     assert.match(text(app.root), /Laboratorio/)
     assert.equal(find(app.root, 'button', 'Eliminar definitivamente').props.disabled, true)
     await event(find(app.root, 'button', 'Eliminar definitivamente'), 'click'); assert.equal(deletes, 1)
@@ -190,7 +210,7 @@ test('preview fallida bloquea DELETE; 404 posterior no se interpreta como borrad
     await event(find(app.root, 'button', 'Consultar previsualización'), 'click')
     assert.match(text(app.root), /No se confirma ningún borrado/)
     assert.match(text(app.root), /Laboratorio/)
-    assert.match(text(app.root), /Recursos: 2 · Ejemplares: 3/)
+    assert.match(text(app.root), /Recursos\s*2\s*Ejemplares\s*3/)
     assert.equal(find(app.root, 'button', 'Eliminar definitivamente').props.disabled, true)
     assert.equal(deletes, 1)
   } finally { guards.confirmMutation(api.categoryDeleteKey(category.id)); app.unmount() }
@@ -238,7 +258,7 @@ test('lista incluye inactivas, conteos exactos y activar/desactivar refresca sin
   }
   const app = mount(Page)
   try {
-    await flush(); assert.match(text(app.root), /Inactiva/); assert.match(text(app.root), /Cantidad de recursos 2/)
+    await flush(); assert.match(text(app.root), /Inactiva/); assert.match(text(app.root), /Recursos 2/)
     await event(find(app.root, 'button', 'Activar'), 'click'); assert.match(text(app.root), /Activa/)
     await event(find(app.root, 'button', 'Desactivar'), 'click'); assert.match(text(app.root), /Inactiva/)
     assert.deepEqual(calls, [
@@ -260,9 +280,16 @@ for (const management of [false, true]) test(`filtros ${management ? 'inventario
   const app = mount(Catalog, { management }, [router])
   try {
     await flush()
-    const nav = findAll(app.root, n => n.props['aria-label'] === 'Categorías del catálogo')[0]
-    assert.equal(findAll(nav, n => n.tag === 'a').length, 0)
-    await event(find(nav, 'button', 'Laboratorio'), 'click'); await flush()
+    if (management) {
+      const nav = findAll(app.root, n => n.props['aria-label'] === 'Categorías del catálogo')[0]
+      assert.equal(findAll(nav, n => n.tag === 'a').length, 0)
+      await event(find(nav, 'button', 'Laboratorio'), 'click')
+    } else {
+      const categorySelect = findAll(app.root, n => n.tag === 'select')[0]
+      categorySelect.value = category.id
+      await event(categorySelect, 'change')
+    }
+    await flush()
     assert.equal(router.currentRoute.value.path, path)
     assert.equal(router.currentRoute.value.query.categoryId, category.id)
     assert.equal(findAll(app.root, n => n.tag === 'a' && text(n) === 'Gestionar categorías').length, management ? 1 : 0)

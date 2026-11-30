@@ -9,11 +9,12 @@ import RehabilitateCopyDialog from './RehabilitateCopyDialog.vue'
 import { isStaff } from '../../auth/access-policy'
 import { inventoryActionAllowed, type InventoryCompatibility } from '../api/compatibility-contracts'
 import InventoryCompatibilityNotice from './InventoryCompatibilityNotice.vue'
+import { copyCondition, copyStatus, exampleCount } from '../inventory-presentation'
 const canCreate = getSession()?.user.role === 'ADMINISTRADOR'
 const canManage = isStaff(getSession()?.user.role ?? 'USUARIO')
 const props = defineProps<{ resourceId: string; disabled?: boolean; compatibility?: InventoryCompatibility | null }>()
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>()
-const copies = useRemote((signal) => getCopies(props.resourceId, signal))
+const copies = useRemote((signal) => getCopies(props.resourceId, signal), () => props.resourceId)
 const code = ref(''),
   sending = ref(false),
   error = ref(''),
@@ -58,7 +59,7 @@ async function state() {
     )
     selected.value = null
     await copies.refresh()
-    notice.value = 'Estado confirmado por el servidor.'
+    notice.value = 'Ejemplar retenido. No se ofrecerá para préstamo.'
     emit('changed')
   } catch (cause) {
     error.value = errorMessage(cause)
@@ -70,16 +71,14 @@ async function state() {
 </script>
 <template>
   <section class="stack copy-manager">
-    <h3>Ejemplares y códigos de inventario</h3>
-    <InventoryCompatibilityNotice :compatibility="compatibility" />
-    <p class="muted">Cada ejemplar tiene un código único. Las cantidades se calculan a partir de los ejemplares registrados.</p>
+    <h3>Ejemplares</h3>
     <RemoteState :loading="copies.loading.value" :error="copies.error.value" @retry="copies.refresh"
-      ><p v-if="copies.data.value">Total exacto: {{ copies.data.value.length }}</p>
-      <ul class="copy-list">
+      ><p v-if="copies.data.value?.length" class="muted">{{ exampleCount(copies.data.value.length) }} en inventario</p>
+      <ul v-if="copies.data.value?.length" class="copy-list">
         <li v-for="copy in copies.data.value" :key="copy.id">
-          <div><strong>{{ copy.codigoInventario }}</strong><StatusBadge :tone="copy.estado === 'DISPONIBLE' ? 'success' : copy.estado === 'NO_DISPONIBLE' ? 'neutral' : 'warning'">{{ copy.estado.replaceAll('_', ' ') }}</StatusBadge></div>
-          <p>Condición: {{ copy.condicionFisica ?? 'Desconocida: requiere verificación' }} · {{ copy.habilitado === null ? 'Habilitación administrativa desconocida' : copy.habilitado ? 'Habilitado administrativamente' : 'Deshabilitado administrativamente' }}<span v-if="copy.estado === 'NO_DISPONIBLE'"> · Retenido / no prestable</span></p>
-          <InventoryCompatibilityNotice v-if="copy.compatibility?.status !== compatibility?.status" :compatibility="copy.compatibility" />
+          <div class="copy-facts"><div class="copy-title"><strong>{{ copy.codigoInventario }}</strong><StatusBadge :tone="copyStatus(copy) === 'Disponible' ? 'success' : copy.estado === 'PRESTADO' || copy.estado === 'RESERVADO' ? 'warning' : 'neutral'">{{ copyStatus(copy) }}</StatusBadge></div>
+          <p>Condición: {{ copyCondition(copy) }} · {{ copy.habilitado === null ? 'Habilitación sin verificar' : copy.habilitado ? 'Habilitado' : 'Deshabilitado' }}</p>
+          <InventoryCompatibilityNotice v-if="copy.compatibility?.status !== compatibility?.status" :compatibility="copy.compatibility" management /></div>
           <button
             v-if="canManage && (copy.estado === 'DISPONIBLE' || copy.estado === 'NO_DISPONIBLE')"
             type="button"
@@ -93,7 +92,7 @@ async function state() {
       <p v-if="copies.data.value?.length === 0">No hay ejemplares.</p></RemoteState
     >
     <div v-if="selected" class="panel copy-confirmation" role="group" aria-label="Confirmar cambio de disponibilidad">
-      <p>¿Cambiar disponibilidad de {{ selected.codigoInventario }}?</p>
+      <p>¿Retener {{ selected.codigoInventario }}? No estará disponible para nuevos préstamos.</p>
       <button type="button" :disabled="sending" @click="selected = null">Cancelar</button
       ><button type="button" :disabled="sending || !canChange(selected)" @click="state">Confirmar cambio</button>
     </div>
@@ -115,8 +114,10 @@ async function state() {
 .copy-manager h3 { font-size: 15px; font-weight: 800; }
 .copy-manager p { font-size: 12px; line-height: 1.6; }
 .copy-list { list-style: none; padding: 0; }
-.copy-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; margin-bottom: 8px; }
-.copy-list li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.copy-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; margin-bottom: 8px; }
+.copy-facts { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.copy-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.copy-facts p { margin: 4px 0 0; }
 .copy-list strong { font-family: ui-monospace, monospace; font-size: 12px; }
 .copy-list button { font-size: 11px; }
 .copy-manager .row { align-items: end; }

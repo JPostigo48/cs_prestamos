@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { getSession } from '../../auth/api/auth-api'
 import { getReservationSettings, saveReservationSettings } from '../api/reservation-settings-api'
 import { dayNames, scheduleError, waitError, type ReservationSettings, type ScheduleDay } from '../reservation-time'
-import { errorMessage, useRemote } from '../../../shared/composables/useRemote'
+import { useRemote } from '../../../shared/composables/useRemote'
 import { ApiError } from '../../../shared/api/client'
 import AlertHint from '../../../shared/components/AlertHint.vue'
 
@@ -22,6 +22,9 @@ watch(remote.data, value => { if (value) { apply(value); uncertain.value = false
 const validation = computed(() => waitError(wait.value) || scheduleError(configured.value ? days.value : null))
 const dirty = computed(() => !!remote.data.value && (wait.value !== remote.data.value.pickupWaitMinutes ||
   JSON.stringify(configured.value ? days.value : null) !== JSON.stringify(remote.data.value.weeklySchedule)))
+const loadError = computed(() => remote.status.value === 403 ? 'No tienes permiso para consultar esta configuración.'
+  : remote.status.value === 503 ? 'La configuración de reservas no está disponible. Si el problema continúa, contacta con soporte.'
+    : 'No se pudo consultar la configuración de reservas.')
 async function reload() {
   if (saving.value) return
   error.value = ''; success.value = ''
@@ -36,25 +39,28 @@ async function save() {
     apply(saved)
     success.value = 'Configuración guardada.'
   } catch (cause) {
-    error.value = cause instanceof ApiError && cause.status === 503
-      ? 'Configuración no disponible. Verifica con administración la migración pendiente antes de reintentar.' : errorMessage(cause)
     uncertain.value = !(cause instanceof ApiError) || cause.status === 0 || cause.status >= 500
+    error.value = cause instanceof ApiError && cause.status === 503
+      ? 'El servicio de configuración de reservas no está disponible.'
+      : uncertain.value ? ''
+        : cause instanceof ApiError && cause.status === 403 ? 'No tienes permiso para guardar esta configuración.'
+          : 'No se pudo guardar la configuración. Revisa la espera de recogida y las franjas horarias.'
   } finally { saving.value = false }
 }
 </script>
 <template>
   <section v-if="allowed" class="system-settings stack">
-    <header><h1>Configuración del sistema</h1><p>Horario de atención y espera de recogida.</p></header>
-    <p>America/Lima · Los cambios afectan solo a nuevas reservas.</p>
+    <p>Horario de reservas (America/Lima). Los cambios solo afectan a nuevas reservas.</p>
     <p v-if="remote.loading.value" role="status">Cargando configuración…</p>
-    <div v-else-if="remote.error.value" class="panel" role="alert"><AlertHint :message="remote.error.value" label="Error de configuración" /> Configuración no disponible.<p v-if="remote.status.value === 503">Verifica con administración la migración pendiente.</p><button type="button" @click="reload">Reintentar</button></div>
+    <div v-else-if="remote.error.value" class="panel settings-options"><p class="error" role="alert">{{ loadError }}</p><button type="button" @click="reload">Reintentar</button></div>
     <form v-else-if="remote.data.value" class="stack" @submit.prevent="save">
-      <section class="panel stack">
+      <section class="panel settings-options">
         <label>Espera de recogida (minutos)<input v-model.number="wait" type="number" min="1" max="240" step="1" required :disabled="saving || uncertain" /></label>
-        <p v-if="remote.data.value.scheduleStatus === 'UNCONFIGURED'">Horario sin configurar</p>
-        <label class="schedule-toggle"><input v-model="configured" type="checkbox" :disabled="saving || uncertain" /> Definir horario semanal</label>
-        <p v-if="!configured">No se comprueba disponibilidad por horario. Esto no garantiza atención permanente.</p>
-        <p v-if="configured && remote.data.value.scheduleStatus === 'UNCONFIGURED'">Borrador sin guardar: los días sin franjas quedan cerrados.</p>
+        <div class="schedule-option">
+          <label class="schedule-toggle"><input v-model="configured" type="checkbox" :disabled="saving || uncertain" /> Definir horario semanal</label>
+          <p v-if="!configured"><template v-if="remote.data.value.scheduleStatus === 'UNCONFIGURED'">Horario sin configurar. </template>No se comprueba el horario al reservar; esto no garantiza atención permanente.</p>
+          <p v-if="configured">Los días sin franjas quedan cerrados.</p>
+        </div>
       </section>
       <div v-if="configured" class="week-grid">
         <fieldset v-for="day in days" :key="day.day" class="panel stack" :disabled="saving || uncertain">
@@ -70,10 +76,10 @@ async function save() {
       </div>
       <p v-if="validation" role="status"><AlertHint :message="validation" /> {{ validation }}</p>
       <p v-if="dirty" class="draft">Cambios sin guardar</p>
-      <p v-if="error" role="alert"><AlertHint :message="error" label="Error al guardar" /> {{ error }}</p>
-      <p v-if="uncertain" role="status">Guardado sin confirmar. Consulta el estado antes de volver a guardar. <button type="button" @click="reload">Consultar configuración</button></p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="uncertain" role="status">Guardado sin confirmar. Consulta el estado antes de volver a guardar.</p>
       <p v-if="success" role="status">{{ success }}</p>
-      <div class="row"><button class="primary" :disabled="saving || uncertain || !!validation || !dirty">{{ saving ? 'Guardando…' : 'Guardar configuración' }}</button><button type="button" :disabled="saving" @click="reload">Volver a cargar</button></div>
+      <div class="row"><button class="primary" :disabled="saving || uncertain || !!validation || !dirty">{{ saving ? 'Guardando…' : 'Guardar configuración' }}</button><button v-if="uncertain" type="button" @click="reload">Consultar configuración</button><button v-else type="button" :disabled="saving" @click="reload">Volver a cargar</button></div>
     </form>
   </section>
   <p v-else role="alert">Acceso exclusivo de administración.</p>
@@ -81,12 +87,17 @@ async function save() {
 <style scoped>
 .system-settings { max-width: 1100px; margin: auto; }
 .system-settings header p, .system-settings > p, .draft { color: #64748b; font-size: 13px; }
-.week-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
-fieldset { min-width: 0; margin: 0; border: 1px solid #e2e8f0; }
+.system-settings header h1 { margin-bottom: 4px; }
+.settings-options { display: flex; flex-wrap: wrap; align-items: start; gap: 12px 24px; padding: 14px; }
+.settings-options > label { flex: 0 0 auto; }
+.schedule-option { flex: 1 1 260px; min-width: 0; }
+.schedule-option p { margin-top: 4px; font-size: 14px; }
+.week-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 312px), 1fr)); gap: 12px; }
+fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid #e2e8f0; }
 legend { font-weight: 700; padding: 0 6px; }
 .interval { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
 .interval label { flex: 1; min-width: 100px; }
-.interval button { font-size: 12px; }
+.interval button { font-size: 13px; }
 .schedule-toggle { display: flex; align-items: center; gap: 8px; }
 .schedule-toggle input { width: auto; }
 </style>

@@ -36,9 +36,9 @@ test('editor: precarga, conserva ID al renombrar, guarda aparte y retira excepci
     const accessoryInput = findAll(app.root, node => node.tag === 'input' && node.value === 'Cargador')[0]
     assert.ok(accessoryInput)
     await model(accessoryInput, 'Adaptador')
-    await event(find(app.root, 'form', 'Partes y accesorios'), 'submit')
+    await event(find(app.root, 'form', 'Guardar lista de accesorios'), 'submit')
     assert.deepEqual(JSON.parse(calls.find(call => call.options.method === 'PUT').options.body), { items: [{ id: 'accessory', nombre: 'Adaptador' }] })
-    assert.match(text(app.root), /Accesorios confirmados/)
+    assert.match(text(app.root), /Lista de accesorios guardada/)
     await event(find(app.root, 'button', 'Duración'), 'click')
     await model(findAll(app.root, node => node.tag === 'input' && node.props.type === 'number')[0], '')
     await event(find(app.root, 'form', 'Duración del préstamo'), 'submit')
@@ -61,12 +61,12 @@ test('editor: error de lectura bloquea reemplazo, ofrece reintento y nunca anunc
   try {
     await flush()
     await event(find(app.root, 'button', 'Accesorios'), 'click')
-    assert.equal(find(app.root, 'button', 'Confirmar reemplazo').props.disabled, true)
-    assert.doesNotMatch(text(app.root), /Accesorios confirmados por el servidor/)
+    assert.equal(find(app.root, 'button', 'Guardar lista de accesorios').props.disabled, true)
+    assert.doesNotMatch(text(app.root), /Lista de accesorios guardada por el servidor/)
     failing = false
     await event(find(app.root, 'button', 'Volver a intentar'), 'click')
     await flush()
-    assert.equal(find(app.root, 'button', 'Confirmar reemplazo').props.disabled, false)
+    assert.equal(find(app.root, 'button', 'Guardar lista de accesorios').props.disabled, false)
     assert.deepEqual(writes, [])
   } finally { app.unmount() }
 })
@@ -78,7 +78,7 @@ test('editor: operador puede leer, pero no tiene acciones de escritura de config
   try {
     await flush()
     const buttons = findAll(app.root, node => node.tag === 'button').map(text)
-    assert.ok(!buttons.some(label => /Confirmar reemplazo|Guardar duración individual/.test(label)))
+    assert.ok(!buttons.some(label => /Guardar lista de accesorios|Guardar duración individual/.test(label)))
   } finally { app.unmount() }
 })
 
@@ -99,7 +99,8 @@ test('detalle: duración efectiva y accesorios reales usan resourceId, con error
   const app = mount(Detail, {}, [router])
   try {
     await flush()
-    assert.match(text(app.root), /Duración máxima: 3 horas/)
+    assert.match(text(find(app.root, 'header')), /Préstamo máximo:\s*3 horas\s*para este recurso/)
+    assert.doesNotMatch(text(app.root), /Duración máxima:/)
     assert.doesNotMatch(text(app.root), /Cargador confirmado/)
     failing = false
     await event(find(app.root, 'button', 'Volver a intentar'), 'click')

@@ -164,7 +164,7 @@ test('render gestor READY: altas y retención permitidas, ocupados sin acciones 
     assert.equal(find(view.root, 'button', 'Retener').props.disabled, false)
     assert.equal(find(view.root, 'button', 'Añadir ejemplar').props.disabled, false)
     assert.equal(findAll(view.root, n => n.tag === 'button' && text(n).includes('Retener')).length, 1)
-    assert.doesNotMatch(text(view.root), /Actualización de inventario pendiente/)
+    assert.doesNotMatch(text(view.root), /El inventario está en actualización/)
   } finally { view.unmount() }
 })
 test('render editor pendiente permite descripción sin enviar reasignación ni operaciones físicas', async () => {
@@ -190,7 +190,7 @@ test('render editor pendiente permite descripción sin enviar reasignación ni o
 test('render tarjeta: desconocido y stock real, nunca «0 disponibles» por null', async () => {
   const router = await routerFor('/app/catalog')
   const view = mount(Card, { resource: inventoryResource(false), management: true }, [router])
-  try { assert.match(text(view.root), /Desconocida|desconocida/); assert.match(text(view.root), /Stock registrado: 4/); assert.match(text(view.root), /Actualización de inventario pendiente/); assert.doesNotMatch(text(view.root), /0 disponibles/) }
+  try { assert.match(text(view.root), /Disponibilidad sin verificar/); assert.match(text(view.root), /4 ejemplares en inventario/); assert.match(text(view.root), /El inventario está en actualización/); assert.doesNotMatch(text(view.root), /0 disponibles/) }
   finally { view.unmount() }
 })
 test('render catálogo vacío pendiente: aviso visible y creación deshabilitada, filtros intactos', async () => {
@@ -199,7 +199,7 @@ test('render catálogo vacío pendiente: aviso visible y creación deshabilitada
   const view = mount(Catalog, { management: true }, [router])
   try {
     await flush(); await flush()
-    assert.match(text(view.root), /Actualización de inventario pendiente/)
+    assert.match(text(view.root), /El inventario está en actualización/)
     assert.match(text(view.root), /No hay recursos/)
     assert.equal(find(view.root, 'button', 'Nuevo recurso').props.disabled, true)
     assert.equal(find(view.root, 'button', 'Buscar').props.disabled, undefined)
@@ -213,7 +213,7 @@ test('render gestor parcial: habilitación false distinta de null, retención/re
   const view = mount(Manager, { resourceId: 'r1', compatibility: partial })
   try {
     await flush(); await flush(); await model(find(view.root, 'input'), 'NUEVO')
-    assert.match(text(view.root), /Deshabilitado administrativamente/); assert.match(text(view.root), /Habilitación administrativa desconocida/)
+    assert.match(text(view.root), /Deshabilitado/); assert.match(text(view.root), /Habilitación sin verificar/)
     assert.equal(find(view.root, 'button', 'Retener').props.disabled, true)
     assert.equal(find(view.root, 'button', 'Verificar rehabilitación').props.disabled, true)
     assert.equal(find(view.root, 'button', 'Añadir ejemplar').props.disabled, true)
@@ -225,13 +225,13 @@ test('render rehabilitación pendiente: aviso y controles deshabilitados, sin co
   let calls = 0
   globalThis.fetch = async () => { calls++; throw new Error('No debe consultar') }
   const view = mount(Rehabilitate, { copy: inventoryCopy(false, { estado: 'NO_DISPONIBLE' }) })
-  try { await flush(); assert.match(text(view.root), /Actualización de inventario pendiente/); assert.equal(find(view.root, 'button', 'Confirmar rehabilitación').props.disabled, true); assert.equal(find(view.root, 'fieldset').props.disabled, true); assert.equal(calls, 0) }
+  try { await flush(); assert.match(text(view.root), /El inventario está en actualización/); assert.equal(find(view.root, 'button', 'Confirmar rehabilitación').props.disabled, true); assert.equal(find(view.root, 'fieldset').props.disabled, true); assert.equal(calls, 0) }
   finally { view.unmount() }
 })
 test('render categorías con catálogo vacío: aviso, alta y activación bloqueadas; edición/desactivación conservadas', async () => {
   globalThis.fetch = async url => Response.json(url.includes('/categories') ? [category, { ...category, id: 'cat2', activo: false }] : { data: [], total: 0, page: 1, limit: 1, compatibility: compatibility(false) })
   const view = mount(Categories)
-  try { await flush(); await flush(); assert.match(text(view.root), /Actualización de inventario pendiente/); assert.equal(find(view.root, 'button', 'Nueva categoría').props.disabled, true); assert.equal(find(view.root, 'button', 'Activar').props.disabled, true); assert.equal(find(view.root, 'button', 'Desactivar').props.disabled, false); assert.equal(find(view.root, 'button', 'Editar').props.disabled, false) }
+  try { await flush(); await flush(); assert.match(text(view.root), /El inventario está en actualización/); assert.equal(find(view.root, 'button', 'Nueva categoría').props.disabled, true); assert.equal(find(view.root, 'button', 'Activar').props.disabled, true); assert.equal(find(view.root, 'button', 'Desactivar').props.disabled, false); assert.equal(find(view.root, 'button', 'Editar').props.disabled, false) }
   finally { view.unmount() }
 })
 for (const state of ['pending', 'zero', 'available']) test(`render detalle ${state} usa disponibilidad elegible, no cantidad libre`, async () => {
@@ -253,9 +253,9 @@ for (const state of ['pending', 'zero', 'available']) test(`render detalle ${sta
   const view = mount(Detail, {}, [router])
   try {
     await flush(); await flush()
-    assert.match(text(view.root), /Stock registrado: 4/)
+    assert.match(text(view.root), /4 ejemplares en inventario/)
     assert.equal(find(view.root, 'button', 'Reservar ejemplar').props.disabled, state !== 'available')
-    if (!ready) { assert.match(text(view.root), /Disponibilidad desconocida/); assert.doesNotMatch(text(view.root), /0 disponibles/) }
-    else { assert.equal(text(find(view.root, 'strong', state === 'available' ? '1' : '0')), state === 'available' ? '1' : '0'); assert.doesNotMatch(text(view.root), /Actualización de inventario pendiente/) }
+    if (!ready) { assert.match(text(view.root), /Disponibilidad sin verificar/); assert.doesNotMatch(text(view.root), /0 disponibles/) }
+    else { assert.match(text(view.root), state === 'available' ? /1 ejemplar disponible/ : /0 ejemplares disponibles/); assert.doesNotMatch(text(view.root), /El inventario está en actualización/) }
   } finally { view.unmount() }
 })

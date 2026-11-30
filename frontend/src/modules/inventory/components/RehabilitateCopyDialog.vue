@@ -14,7 +14,7 @@ const controller = new AbortController()
 const canRehabilitate = () => !props.disabled && props.copy.habilitado === true && props.copy.estado === 'NO_DISPONIBLE' && inventoryActionAllowed(props.copy.compatibility, 'rehabilitate') && inventoryActionAllowed(props.copy.compatibility, 'release')
 onBeforeUnmount(() => controller.abort())
 async function load() {
-  if (!canRehabilitate()) return
+  if (loading.value || !canRehabilitate()) return
   loading.value = true; error.value = ''; evidence.value = null
   try { evidence.value = await getCopyEvidence(props.copy, controller.signal) }
   catch (cause) { if (!controller.signal.aborted) error.value = errorMessage(cause) }
@@ -31,19 +31,30 @@ onMounted(() => { void load() })
 </script>
 <template>
   <ModalDialog title="Verificar rehabilitación del ejemplar" :subtitle="copy.codigoInventario" :busy="sending || loading" @close="emit('close')">
-    <form class="stack" @submit.prevent="confirm">
-      <InventoryCompatibilityNotice :compatibility="copy.compatibility" />
-      <p>No levanta sanciones ni restituye confianza. No habilita administrativamente. El servidor comprobará recurso/categoría activos y ausencia de compromisos.</p>
-      <fieldset :disabled="sending || loading || !canRehabilitate()"><legend>Verificación física explícita</legend>
+    <form class="stack rehabilitation-form" @submit.prevent="confirm">
+      <InventoryCompatibilityNotice :compatibility="copy.compatibility" management />
+      <p>No cambia sanciones, niveles de confianza ni la habilitación del ejemplar. Para liberarlo, el recurso y su categoría deben estar activos y el ejemplar no puede estar comprometido.</p>
+      <fieldset :disabled="sending || loading || !canRehabilitate()"><legend>Verificación física</legend>
         <label><input v-model="fit" type="checkbox" required /> Comprobé que es apto para préstamo</label>
         <label><input v-model="complete" type="checkbox" required /> Comprobé que todos los componentes están completos</label>
         <label>Motivo de rehabilitación<textarea v-model="reason" required maxlength="1000" /></label>
-        <fieldset><legend>Evidencias disponibles del mismo ejemplar</legend><label v-for="e in evidence" :key="e.id"><input v-model="ids" type="checkbox" :value="e.id" />{{ e.originalName }}</label><p v-if="evidence?.length === 0">Sin evidencias disponibles: se enviará una colección vacía.</p></fieldset>
+        <fieldset class="evidence-fields"><legend>Evidencias del ejemplar</legend><label v-for="e in evidence" :key="e.id"><input v-model="ids" type="checkbox" :value="e.id" />{{ e.originalName }}</label><p v-if="evidence?.length === 0">No hay evidencias registradas para este ejemplar.</p></fieldset>
       </fieldset>
       <p v-if="loading" role="status">Verificando evidencias…</p><p v-if="error" class="error" role="alert">{{ error }}</p>
       <button v-if="evidence === null && !loading" type="button" :disabled="!canRehabilitate()" @click="load">Reintentar evidencias</button>
-      <button class="primary" :disabled="sending || loading || !canRehabilitate() || !evidence || !fit || !complete || !reason.trim()">Confirmar rehabilitación verificada</button>
-      <button type="button" :disabled="sending || loading" @click="emit('close')">Cerrar</button>
+      <div class="row rehabilitation-actions">
+        <button type="button" :disabled="sending || loading" @click="emit('close')">Cerrar</button>
+        <button class="primary" :disabled="sending || loading || !canRehabilitate() || !evidence || !fit || !complete || !reason.trim()">Confirmar rehabilitación verificada</button>
+      </div>
     </form>
   </ModalDialog>
 </template>
+<style scoped>
+.rehabilitation-form { font-size: 14px; overflow-wrap: anywhere; }
+.rehabilitation-form fieldset { display: grid; gap: 8px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.rehabilitation-form legend { font-weight: 700; margin-bottom: 6px; }
+.rehabilitation-form label { display: block; }
+.rehabilitation-form textarea { display: block; width: 100%; margin-top: 4px; }
+.rehabilitation-form .evidence-fields { margin-top: 8px; }
+.rehabilitation-actions { justify-content: end; }
+</style>

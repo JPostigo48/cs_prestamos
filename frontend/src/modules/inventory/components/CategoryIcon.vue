@@ -2,34 +2,40 @@
 import { computed } from 'vue'
 import {
   BookOpen,
-  Newspaper,
-  GraduationCap,
-  Clapperboard,
-  FlaskConical,
-  Puzzle,
-  Gem,
+  CircuitBoard,
   Cpu,
-  Trophy,
+  Gamepad,
+  Glasses,
+  Image,
+  Keyboard,
+  Music,
+  Network,
   Package,
+  Puzzle,
 } from '@lucide/vue'
+
 const props = defineProps<{ name: string; size?: number }>()
+const icons = new Map([
+  ['hardware', Cpu],
+  ['electronica', CircuitBoard],
+  ['redes', Network],
+  ['perifericos', Keyboard],
+  ['realidad virtual', Glasses],
+  ['consolas y videojuegos', Gamepad],
+  ['videojuegos', Gamepad],
+  ['multimedia', Image],
+  ['juegos de mesa', Puzzle],
+  ['instrumentos musicales', Music],
+  ['libros', BookOpen],
+])
 const normalize = (value: string) =>
   value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-const icon = computed(() => {
-  const name = normalize(props.name)
-  if (name.includes('libro')) return BookOpen
-  if (name.includes('revista')) return Newspaper
-  if (name.includes('tesis')) return GraduationCap
-  if (name.includes('audiovisual') || name.includes('clapper') || name.includes('video')) return Clapperboard
-  if (name.includes('laboratorio')) return FlaskConical
-  if (name.includes('juego')) return Puzzle
-  if (name.includes('coleccion')) return Gem
-  if (name.includes('electronico') || name.includes('equipo')) return Cpu
-  if (name.includes('deporte')) return Trophy
-  return Package
-})
+    .trim()
+    .replace(/\s+/g, ' ')
+
+const icon = computed(() => icons.get(normalize(props.name)) ?? Package)
 </script>
 <template><component :is="icon" :size="size ?? 22" aria-hidden="true" /></template>
