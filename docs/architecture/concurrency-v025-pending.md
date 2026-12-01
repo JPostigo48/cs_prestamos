@@ -1,46 +1,26 @@
-# Concurrencia v0.2.5: alcance conservador y protocolo pendiente
+# Concurrencia v0.2.5: protocolo local y validación pendiente
 
-Este documento delimita el protocolo **pendiente**, no la aprobación de un cambio a locks finos. [Decisión operativa](performance-v025.md) y [matriz de gate](../development/performance-v025-verification.md).
+Se conserva esta ruta para los enlaces existentes. El protocolo granular **está implementado como candidato en `develop`**, no acreditado con PostgreSQL/Neon. Ver [decisión](performance-v025.md) y [gate](../development/performance-v025-verification.md).
 
-Esta entrega **no sustituye** la barrera global de inventario por locks de
-granularidad fina. Solo deduplica, por identidad del runtime transaccional, las
-dos barreras existentes: inventario `SHARE ROW EXCLUSIVE NOWAIT` sobre
-`categorias_recurso`, `recursos`, `ejemplares` y publicación `SHARE NOWAIT`
-sobre `reglas_uso`, `versiones_regla`, `versiones_terminos`. Orden actual:
-**inventario → publicación → usuarios → préstamos/reservas → ejemplares →
-recursos → categorías** según el writer. No se autoriza adquirir estas barreras
-después de bloquear filas ni cambiarles el modo. La captura de configuración
-dejó de repetir la barrera de publicación; las lecturas de política siguen
-protegidas contra INSERT fantasma en la consulta de vigente y fallback histórico.
-El borrado excepcional de categoría mantiene su guardia NOWAIT adicional para
-referencias JSON/texto sin FK; no convertirla a una adquisición bloqueante.
+## Orden de adquisición y escritura
 
-**Evidencia limitada:** un doble de transacción con dos llamadas paralelas y
-dos secuenciales ejecuta 2 consultas de barrera, frente a 8 antes (4 pares);
-una nueva transacción vuelve a adquirir 2. La captura elimina 1 consulta de
-publicación por reserva nueva; dos escenarios de sanción en dobles bajaron de
-11 a 9 y de 12 a 10 consultas, respectivamente. No son cifras de PostgreSQL, ni prueban mejora
-de latencia. Sigue habiendo serialización de operaciones disjuntas en
-inventario: NO etiquetar esta entrega como solución de granularidad fina.
+La unidad de trabajo adquiere primero la guardia de administración compartida (advisory lock transaccional), después la publicación compartida de reglas, versiones y términos **antes de bloquear filas o disparar FK** cuando lee política; a continuación bloquea el titular, categorías y recursos en `FOR SHARE` si solo lee asociaciones (o `FOR NO KEY UPDATE` si escribe esos padres) y los ejemplares concretos en `FOR NO KEY UPDATE`. No queda barrera global de las tres tablas de inventario. La consulta de descubrimiento de reservas confirmadas y sus ejemplares precede al scope; se revalidan IDs y asociaciones después de adquirirlo y se aborta si cambian. Los escritores que no leen publicación (p. ej. ciertas cancelaciones y administración) no toman su lock: mantienen guardia → filas. En creación de reserva, el lock `FOR SHARE` de settings se adquiere **después** del scope de ejemplares y antes de calcular el plazo; el editor usa `FOR UPDATE` sobre esa fila. Las operaciones de titular solo pueden omitir padres cuando no tocan ejemplares.
 
-Para la sustitución completa, inventariar también writers implícitos de
-`UPDATE`, reactivar, retirar, mover y agregar ejemplares/recursos/categorías,
-publicaciones y todas las salidas derivadas (no-show, suspensión, mora, cierre,
-absolución). Establecer un orden único antes de cualquier fila: guardias de
-publicación/ausencia de referencias; **todos** los usuarios afectados, ordenados
-por ID (sin adquirir otro titular reteniendo el primero); préstamos; reservas;
-categorías; recursos; ejemplares. Las lecturas compartidas de categoría/recurso
-deben bloquear también el movimiento/reparentado, y los cambios deben usar
-exclusividad. Releer asociaciones después de adquirir los locks y validar los
-`UPDATE` condicionados; no hacer upgrades ni extender conjuntos en orden
-inverso. Si cambia el descubrimiento, abortar la transacción y redescubrir con
-límite **solo** tras aborto confirmado. No reintentar confirmación incierta,
-error de esquema ni rechazo de negocio. Mantener efectos postcommit del
-scheduler y rechazos posteriores a confirmación. No sustituir PostgreSQL por
-mutex ni retirar la guardia de publicación sin cerrar el caso de inserts
-fantasma (incluido fallback histórico) y escritores no coordinados.
+El titular se serializa mediante actualización/lock de su fila antes del descubrimiento de confirmadas; no se amplía el conjunto de ejemplares tras bloquear padres. Las reservas, préstamos, sanciones y episodios se consultan o actualizan después de la adquisición correspondiente. Si cambian el conjunto, la asociación recurso–categoría o ejemplar–recurso, abortar y redescubrir en una transacción nueva. El reintento de unidad de trabajo es acotado y únicamente ante error transitorio del callback **tras rollback confirmado**; ni errores de esquema/negocio, ni `COMMIT` incierto, ni un lock `NOWAIT` traducido a contención autorizan replay ciego. En cierre, el replay por idempotencia y la comparación de actor/hash se revalidan después de esperar el scope; no se cambia la semántica del deadline.
 
-Pendiente: matriz de carreras con PostgreSQL **descartable y autorizado**:
-mismo usuario y ejemplar, usuarios/ejemplares independientes, expiry/cancel,
-cierre/mora, publicación/recurso y sanción duplicada; medir locks/esperas reales.
-No usar conexiones por defecto, Neon ni migraciones en esta verificación.
+Excepciones de orden: borrado de categoría toma guardia **exclusiva** antes de filas y `LOCK TABLE ... NOWAIT` adicional para referencias JSON/texto sin FK. Los writers sistemáticos/seed de publicación toman `SHARE ROW EXCLUSIVE` antes del DML; la lectura `SHARE` es compatible con otras lecturas y espera al publicador. Ninguno de estos locks debe adquirirse después de filas protegidas por el mismo protocolo. El editor de settings usa exclusión de fila; la reserva usa SHARE para permitir otras reservas simultáneas. Las señales de expiración, mora y scheduler se entregan después de confirmar; un rollback no emite señales. La expiración B/idempotencia no convierte un fallo de confirmación incierta en operación reintentable.
+
+No hay mutex global de inventario, polling en reposo ni coordinación entre instancias del heap. La raíz de salud devuelve 503 cuando el scheduler es irrecuperable, sin consultar SQL; retirar la instancia y reiniciar ordenadamente. No solapar instancias del scheduler: el heap es local y la deduplicación/locks no son coordinación distribuida.
+
+## Matriz de cruces (dobles offline; no carreras reales)
+
+| Cruce | Qué acredita el doble | Por validar en PostgreSQL aislado |
+| --- | --- | --- |
+| Mismo titular y ejemplar | Orden, revalidación de confirmadas, exclusividad del ejemplar e idempotencia bajo transacciones simuladas. | Dos conexiones simultáneas y resultado único. |
+| Titulares y ejemplares disjuntos | Conjuntos de IDs parametrizados, padres en SHARE y ausencia de bloqueo global en el SQL generado. | Paralelismo físico, esperas y ausencia de bloqueo cruzado. |
+| Expiración frente a cancelación | Transición condicionada, relectura tras scope y señal postcommit en dobles. | Carrera de dos transacciones y efectos exactamente una vez. |
+| Cierre frente a mora | Revalidación después de espera, replay/actor/hash y cierre idempotente en dobles HTTP. | Intercalación real con mora y orden de commit. |
+| Publicación frente a recurso | Modo SHARE del lector y exclusión del publicador, captura histórica y orden de adquisición en SQL simulado. | Bloqueos de tabla/filas, FK y ausencia de deadlock con dos sesiones. |
+| Sanción duplicada | Revalidación de titular, política y efectos condicionados en dobles. | Conflictos reales y efectos únicos bajo simultaneidad. |
+
+Los dobles verifican contratos, modos y revalidación; **no** representan dos conexiones PostgreSQL, ni tiempos, throughput o p50/p95. Validación experimental con BD PostgreSQL/Neon descartable y autorizada, fixtures propios y matriz de seis cruces permanece fuera del alcance de este cierre; no conectar BD, sembrar ni migrar por defecto.
