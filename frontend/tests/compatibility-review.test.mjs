@@ -90,7 +90,8 @@ test('detalles revalidados ignoran respuesta vieja en vuelo y conservan identifi
   } finally { app.unmount() }
 })
 
-for (const staff of [false, true]) test(`reservas ${staff}: actualizar recupera capacidad y fallo posterior no conserva READY`, async () => {
+for (const staff of [false, true]) test(`reservas ${staff}: actualizar recupera capacidad y fallo posterior no conserva READY`, async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const reservation = { id: 'review-reservation', copyId: 'c1', userId: session().user.id, requestedAt: '2099-01-01T00:00:00Z', pickupDeadline: '2099-01-01T01:00:00Z', configurationSnapshot: null, status: 'CONFIRMADA' }
   let ready = false, fail = false, writes = 0, reads = 0
   globalThis.fetch = async (url, options) => {
@@ -113,6 +114,7 @@ for (const staff of [false, true]) test(`reservas ${staff}: actualizar recupera 
     await flush(); await flush()
     assert.equal(action().props.disabled, true)
     ready = true; await refresh(); assert.equal(action().props.disabled, false)
+    t.mock.timers.tick(5_001) // El foco tras una lectura verificada tiene una ventana de coalescencia.
     fail = true; await refresh(); assert.equal(action().props.disabled, true)
     assert.match(text(app.root), /Datos del ejemplar no disponibles/)
     fail = false; await refresh(); assert.equal(action().props.disabled, false)

@@ -21,13 +21,13 @@ export interface PersonalOperation {
 }
 
 // Sin filtros de estado: un vínculo de otra página también debe participar en la unión.
-export async function getPersonalReservations(userId: string, signal: AbortSignal): Promise<Reservation[]> {
+export async function getPersonalReservations(userId: string, signal: AbortSignal, sessionKey?: string): Promise<Reservation[]> {
   const items: Reservation[] = []
   const seen = new Set<string>()
   let total: number | undefined
   for (let page = 1; ; page++) {
     signal.throwIfAborted()
-    const result = await listReservations({ userId, page: String(page), limit: '100' }, signal)
+    const result = await listReservations({ userId, page: String(page), limit: '100' }, signal, sessionKey)
     if (total !== undefined && result.total !== total)
       throw new ApiError('El historial cambió durante la carga. Vuelve a intentar.', 409)
     total = result.total

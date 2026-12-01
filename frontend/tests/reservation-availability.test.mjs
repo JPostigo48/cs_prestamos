@@ -1,12 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { load, loadComponent, session, testEnvironment } from './helpers/modules.mjs'
 import { mount, flush, find, findAll, event, model, text } from './helpers/renderer.mjs'
 import { compatibility } from './helpers/inventory-compatibility-fixtures.mjs'
 
 const auth = await load('modules/auth/api/auth-api')
 const Detail = await loadComponent('modules/inventory/pages/ResourceDetailPage')
+const deferred = () => Promise.withResolvers()
 const owner = session().user.id
 const copy = { id: 'copy-availability', codigoInventario: 'C-1', estado: 'DISPONIBLE', recursoId: 'resource', condicionFisica: 'APTO', habilitado: true, compatibility: compatibility() }
 const category = { id: 'category', nombre: 'Libros', tiempoMaximoPrestamoDias: 1, tiempoMaximoPrestamoHoras: 24 }
@@ -43,9 +44,17 @@ async function openDetail(state = {}, role = 'USUARIO', userType = 'ESTUDIANTE')
     }
     if (url.endsWith('/system/reservation-settings')) return Response.json(settings)
     if (url.endsWith('/loans/reservations') && options.method === 'POST') {
-      state.reserved = true
       const input = JSON.parse(options.body)
-      return Response.json({ ...reservation, copyId: input.copyId, requestedAt: input.requestedAt })
+      await state.createGate?.promise
+      if (state.createFailure) return Response.json({ message: 'El ejemplar dejó de estar disponible.' }, { status: 409 })
+      state.reserved = true
+      state.created = { ...reservation, copyId: input.copyId, requestedAt: input.requestedAt }
+      return Response.json(state.created)
+    }
+    if (url.endsWith('/loans/reservations/' + reservation.id) && options.method === 'DELETE') {
+      await state.cancelGate?.promise
+      state.reserved = false
+      return Response.json({ ...state.created, status: 'CANCELADA' })
     }
     if (url.includes('/loans/resource/')) return Response.json({ items: [], total: 0, page: 1, limit: 20 })
     if (url.endsWith('/accessories')) return Response.json({ items: [] })
@@ -57,15 +66,169 @@ async function openDetail(state = {}, role = 'USUARIO', userType = 'ESTUDIANTE')
     return state.stockFailure ? capacityError('inventory.resourceDetail') : Response.json(resource)
   }
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/app/catalog/:resourceId', component: { render: () => null } },
+    { path: '/app/catalog/:resourceId', component: Detail },
     { path: '/app/catalog', component: { render: () => null } },
+    { path: '/app/history', component: { render: () => null } },
     { path: '/app/terms', component: { render: () => null } },
   ] })
   await router.push('/app/catalog/resource')
-  const app = mount(Detail, {}, [router])
+  const app = mount(RouterView, {}, [router])
   await flush()
-  return { app, calls, button: () => find(app.root, 'button', 'Reservar ejemplar') }
+  return { app, calls, router, button: () => find(app.root, 'button', 'Reservar ejemplar') }
 }
+
+const trace = calls => calls.map(({ url, options }) => {
+  const path = new URL(url, 'http://localhost').pathname
+  return (options.method ?? 'GET') + ' ' + path.replace(`/api/loans/user/${owner}/history`, '/history').replace(/^\/api/, '')
+})
+const operationReads = ['GET /loans/reservations', 'GET /history']
+const stockReads = ['GET /inventory/resources/resource/copies', 'GET /inventory/resources/resource']
+const initialReads = ['GET /inventory/resources/resource', 'GET /inventory/resources/resource/copies', 'GET /inventory/resources/resource/accessories', ...operationReads]
+
+for (const exit of ['catálogo', 'historial', 'cancelar y cerrar']) test(`v0.2.5 detalle: reserva real, ${exit}`, async t => {
+  const state = { createGate: deferred(), cancelGate: deferred() }
+  const { app, calls, router, button } = await openDetail(state)
+  try {
+    await event(button(), 'click')
+    const dialog = () => find(app.root, 'dialog')
+    await model(find(dialog(), 'select'), copy.id)
+    const form = find(dialog(), 'form')
+    const submitting = event(form, 'submit')
+    await event(form, 'submit')
+    assert.equal(calls.filter(call => call.options.method === 'POST').length, 1)
+    assert.doesNotMatch(text(dialog()), /Reserva confirmada/)
+    const duringPost = calls.length
+    state.createGate.resolve()
+    await submitting
+    assert.match(text(dialog()), /Reserva confirmada/)
+    assert.equal(state.reserved, true)
+    if (exit === 'cancelar y cerrar') {
+      await event(find(dialog(), 'button', 'Cancelar esta reserva'), 'click')
+      const cancelling = event(find(dialog(), 'button', 'Cancelar reserva'), 'click')
+      await flush()
+      assert.doesNotMatch(text(dialog()), /Reserva cancelada/)
+      assert.equal(calls.at(-1).options.method, 'DELETE')
+      state.cancelGate.resolve()
+      await cancelling
+      assert.match(text(dialog()), /Reserva cancelada/)
+      await event(find(dialog(), 'button', 'Aceptar'), 'click')
+      assert.equal(button().props.disabled, false)
+    } else {
+      await event(find(dialog(), 'button', exit === 'catálogo' ? 'Seguir explorando' : 'Ver mis reservas'), 'click')
+      assert.equal(router.currentRoute.value.fullPath, exit === 'catálogo' ? '/app/catalog' : '/app/history?filter=por-recoger')
+    }
+    t.diagnostic(`${calls.length} solicitudes de origen (hasta POST en vuelo: ${duringPost}): ${trace(calls).join(' → ')}`)
+    assert.deepEqual(trace(calls), [...initialReads, 'GET /system/reservation-settings', 'POST /loans/reservations',
+      ...(exit === 'cancelar y cerrar' ? ['DELETE /loans/reservations/' + reservation.id, ...operationReads, ...stockReads] : [])])
+  } finally { state.createGate.resolve(); state.cancelGate.resolve(); app.unmount() }
+})
+
+test('v0.2.5 detalle: rechazo del servidor visible, sin revalidación de escritura confirmada', async t => {
+  const { app, calls, button } = await openDetail({ createFailure: true })
+  try {
+    await event(button(), 'click')
+    const dialog = find(app.root, 'dialog')
+    await model(find(dialog, 'select'), copy.id)
+    await event(find(dialog, 'form'), 'submit')
+    assert.match(text(dialog), /El ejemplar dejó de estar disponible/)
+    assert.doesNotMatch(text(dialog), /Reserva confirmada/)
+    t.diagnostic(`${calls.length} solicitudes: ${trace(calls).join(' → ')}`)
+    assert.deepEqual(trace(calls), [...initialReads, 'GET /system/reservation-settings', 'POST /loans/reservations'])
+  } finally { app.unmount() }
+})
+
+test('v0.2.5 detalle: una lectura de foco anterior al POST no verifica el estado posterior', async () => {
+  const { promise, resolve } = deferred()
+  const state = { createGate: deferred() }
+  const { app, calls, button } = await openDetail(state)
+  try {
+    await event(button(), 'click')
+    const dialog = find(app.root, 'dialog')
+    await model(find(dialog, 'select'), copy.id)
+    const submitting = event(find(dialog, 'form'), 'submit')
+    state.waitForLoans = promise
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+    await flush()
+    const oldRead = calls.at(-1)
+    assert.match(oldRead.url, /\/history$/)
+    assert.equal(oldRead.options.signal.aborted, false)
+    state.createGate.resolve()
+    await submitting
+    state.waitForLoans = undefined
+    const atClose = calls.length
+    const dismiss = findAll(dialog, node => node.tag === 'button' && node.props['aria-label'] === 'Cerrar diálogo')[0]
+    await event(dismiss, 'click')
+    assert.equal(oldRead.options.signal.aborted, true)
+    assert.deepEqual(trace(calls.slice(atClose)), [...operationReads, ...stockReads])
+    resolve()
+    await flush()
+    assert.equal(button().props.disabled, true)
+    assert.match(text(app.root), /Ya tienes una reserva activa/)
+  } finally { resolve(); state.createGate.resolve(); app.unmount() }
+})
+
+test('v0.2.5 detalle: un POST pendiente no invalida el recurso siguiente ni publica un recibo anterior', async () => {
+  const state = { createGate: deferred() }
+  const { app, calls, router, button } = await openDetail(state)
+  try {
+    await event(button(), 'click')
+    const dialog = find(app.root, 'dialog')
+    await model(find(dialog, 'select'), copy.id)
+    const submitting = event(find(dialog, 'form'), 'submit')
+    await flush()
+    assert.equal(calls.at(-1).options.method, 'POST')
+    await router.push('/app/catalog/otro-recurso')
+    await flush()
+    assert.equal(find(app.root, 'dialog'), undefined)
+    assert.deepEqual(trace(calls.slice(-5)), ['GET /inventory/resources/otro-recurso', 'GET /inventory/resources/otro-recurso/copies',
+      'GET /inventory/resources/otro-recurso/accessories', ...operationReads])
+    const count = calls.length
+    state.createGate.resolve()
+    await submitting
+    assert.equal(calls.length, count)
+    assert.equal(find(app.root, 'dialog'), undefined)
+  } finally { state.createGate.resolve(); app.unmount() }
+})
+
+for (const alreadyConfirmed of [false, true]) test(`v0.2.5 detalle: oculta el comprobante de A al cambiar sesión (POST ${alreadyConfirmed ? 'respondido' : 'en vuelo'})`, async () => {
+  const state = { createGate: deferred() }, lateRead = deferred()
+  const { app, calls, router, button } = await openDetail(state)
+  try {
+    await event(button(), 'click')
+    const dialog = () => find(app.root, 'dialog')
+    await model(find(dialog(), 'select'), copy.id)
+    const submitting = event(find(dialog(), 'form'), 'submit')
+    await flush()
+    assert.doesNotMatch(text(dialog()), /Reserva confirmada/)
+    assert.equal(calls.at(-1).options.method, 'POST')
+    if (alreadyConfirmed) {
+      state.createGate.resolve()
+      await submitting
+      assert.match(text(dialog()), /Reserva confirmada/)
+    }
+    state.waitForLoans = lateRead.promise
+    state.loans = [loan()]
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+    const reading = calls.at(-1)
+    assert.match(reading.url, /\/history$/)
+    assert.equal(reading.options.signal.aborted, false)
+    const count = calls.length
+    if (alreadyConfirmed) auth.clearSession()
+    else auth.saveSession({ ...session(), accessToken: 'fixture-B', user: { ...session().user, id: 'B' } })
+    assert.equal(reading.options.signal.aborted, true)
+    lateRead.resolve()
+    state.createGate.resolve()
+    await submitting
+    await flush()
+    assert.equal(router.currentRoute.value.fullPath, '/app/catalog/resource') // Todavía no se desmontó la vista.
+    assert.equal(dialog(), undefined)
+    assert.equal(button(), undefined)
+    assert.doesNotMatch(text(app.root), /Reserva confirmada|Ya tienes una reserva|Ya tienes un préstamo|No pudimos comprobar/)
+    assert.equal(calls.length, count)
+  } finally { lateRead.resolve(); state.createGate.resolve(); app.unmount() }
+})
 
 for (const [label, state] of [
   ['reserva confirmada', { reserved: true }],
@@ -112,7 +275,8 @@ for (const state of [{ reservationFailure: true }, { loanFailure: true }, { loan
     } finally { app.unmount() }
   })
 
-test('permanece bloqueado mientras carga y revalida antes de abrir el modal', async () => {
+test('permanece bloqueado mientras carga y revalida una lectura antigua antes de abrir el modal', async t => {
+  t.mock.timers.enable({ apis: ['Date'] })
   let release
   const state = { waitForLoans: new Promise(resolve => { release = resolve }) }
   const { app, button } = await openDetail(state)
@@ -122,6 +286,7 @@ test('permanece bloqueado mientras carga y revalida antes de abrir el modal', as
     await flush()
     assert.equal(button().props.disabled, false)
     state.reserved = true
+    t.mock.timers.tick(5_001)
     await event(button(), 'click')
     await flush()
     assert.equal(button().props.disabled, true)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref } from 'vue'
-import { getSession } from '../../auth/api/auth-api'
+import { computed, onMounted, ref } from 'vue'
+import { useSessionContext } from '../../auth/useSessionContext'
 import { isStaff } from '../../auth/access-policy'
 import {
   listReservations,
@@ -18,37 +18,65 @@ import { useCopyDetails } from '../../inventory/useCopyDetails'
 import { useUserDetails } from '../../users/useUserDetails'
 import { dateTime } from '../../../shared/format'
 import { ApiError } from '../../../shared/api/client'
+import { RECENT_READ_MS } from '../../../shared/composables/useRemote'
 import { inventoryActionAllowed, inventoryCompatibilityMessage } from '../../inventory/api/compatibility-contracts'
 const props = defineProps<{ staff?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
-const session = getSession()!
+const context = useSessionContext()
+const { active: sessionActive, isCurrent: sameSession } = context
+const session = context.session!
 const view = ref<'CONFIRMADA' | 'TODOS' | 'VENCIDA'>('CONFIRMADA')
-const staffQueue = () => props.staff && isStaff(session.user.role)
+const staffQueue = () => props.staff && !!session && isStaff(session.user.role)
 const { remote, result, pagerModel, changePage } = useOperationPage(
   () => staffQueue() ? 'staff' : view.value,
-  (page, signal) => listReservations({ ...(staffQueue() ? { status: 'CONFIRMADA' } : { userId: session.user.id, ...(view.value !== 'TODOS' ? { status: view.value } : {}) }), page: String(page), limit: '20' }, signal),
+  (page, signal) => listReservations({ ...(staffQueue() ? { status: 'CONFIRMADA' } : { userId: session.user.id, ...(view.value !== 'TODOS' ? { status: view.value } : {}) }), page: String(page), limit: '20' }, signal, context.key),
   { capabilityMessage: 'No podemos consultar las reservas en este momento. Vuelve a intentarlo más tarde.' },
+  context,
 )
 const loadError = computed(() => operationMessage(remote.error.value, 'No pudimos consultar las reservas. Vuelve a intentarlo.'))
+const pollMs = 60_000
 let timer: ReturnType<typeof setInterval> | undefined
-function refreshVisible() {
-  if (remote.data.value && !remote.loading.value && !sending.value && !selected.value)
-    void remote.refresh()
+let nextPollAt = 0
+const canRefresh = () => remote.data.value && !remote.loading.value && !sending.value && !selected.value && sameSession()
+function startPolling() {
+  if (timer !== undefined) clearInterval(timer)
+  nextPollAt = Date.now() + pollMs
+  timer = setInterval(() => {
+    nextPollAt = Date.now() + pollMs
+    if (canRefresh()) void remote.refresh()
+  }, pollMs)
+}
+function refreshOnFocus() {
+  if (document.hidden || !canRefresh()) return
+  const now = Date.now()
+  const items = result.value?.items ?? []
+  const deadlines = items.filter(item => item.status === 'CONFIRMADA').map(item => Date.parse(item.pickupDeadline))
+  const crossed = Math.max(-Infinity, ...deadlines.filter(deadline => deadline < now).map(deadline => deadline + 1))
+  const verifiedCopies = items.every(item => {
+    const detail = copies.value[item.copyId]
+    return detail && (item.status !== 'CONFIRMADA' || inventoryActionAllowed(detail.compatibility, 'release'))
+  })
+  if (verifiedCopies && remote.isFresh(RECENT_READ_MS, crossed)) return
+  // Si el foco se adelanta por poco al intervalo, cuenta como esa lectura.
+  // Conserva el tick original si puede comprobar un vencimiento que el foco aún no ve.
+  if (nextPollAt > now && nextPollAt - now < RECENT_READ_MS && !deadlines.some(deadline => deadline >= now && deadline <= nextPollAt))
+    startPolling()
+  void remote.refresh()
 }
 onMounted(() => {
   // La vista del operador se monta al abrir su pestaña y se revalida al volver;
   // los recordatorios periódicos existentes se reservan para la vista personal.
-  if (!props.staff) {
-    window.addEventListener('focus', refreshVisible)
-    timer = setInterval(refreshVisible, 60_000)
+  if (!props.staff && sameSession()) {
+    window.addEventListener('focus', refreshOnFocus)
+    startPolling()
   }
 })
-onScopeDispose(() => {
-  window.removeEventListener('focus', refreshVisible)
-  if (timer) clearInterval(timer)
-})
-const copies = useCopyDetails(() => result.value?.items ?? null, { revalidateOnChange: true })
-const users = useUserDetails(() => props.staff ? result.value?.items ?? null : null)
+context.signal.addEventListener('abort', () => {
+  window.removeEventListener('focus', refreshOnFocus)
+  if (timer !== undefined) clearInterval(timer)
+}, { once: true })
+const copies = useCopyDetails(() => result.value?.items ?? null, { revalidateOnChange: true, context })
+const users = useUserDetails(() => props.staff && sessionActive.value ? result.value?.items ?? null : null, context)
 const selected = ref<Reservation | null>(null),
   reason = ref(''),
   sending = ref(false),
@@ -63,23 +91,25 @@ function select(item: Reservation) {
   uncertain.value = false
 }
 async function confirm() {
-  if (!selected.value || sending.value || uncertain.value) return
-  if (!inventoryActionAllowed(copies.value[selected.value.copyId]?.compatibility, 'release')) return
+  const item = selected.value
+  if (!item || sending.value || uncertain.value || !sameSession()) return
+  if (!inventoryActionAllowed(copies.value[item.copyId]?.compatibility, 'release')) return
   if (props.staff && !isStaff(session.user.role)) return
   sending.value = true
   error.value = ''
   try {
     if (props.staff) {
-      await pickupReservation(selected.value.id)
-      notice.value = 'Entrega confirmada. Consulta el préstamo en Activos.'
+      await pickupReservation(item.id)
     } else {
-      await cancelReservation(selected.value.id, reason.value)
-      notice.value = 'Cancelación confirmada.'
+      await cancelReservation(item.id, reason.value, session.user.id)
     }
+    if (!sameSession()) return
+    notice.value = props.staff ? 'Entrega confirmada. Consulta el préstamo en Activos.' : 'Cancelación confirmada.'
     selected.value = null
     emit('changed')
     await remote.refresh()
   } catch (cause) {
+    if (!sameSession()) return
     error.value = operationError(cause)
     uncertain.value = cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)
   } finally {
@@ -88,7 +118,7 @@ async function confirm() {
 }
 </script>
 <template>
-  <section class="panel stack reservations-panel" :class="{ 'staff-reservations': staff }">
+  <section v-if="sessionActive" class="panel stack reservations-panel" :class="{ 'staff-reservations': staff }">
     <h2 ref="operationHeading" tabindex="-1">{{ staff ? 'Entregas de reservas' : 'Mis reservas' }}</h2>
     <div v-if="!staff" class="row" role="group" aria-label="Vista de reservas">
       <button :aria-pressed="view === 'CONFIRMADA'" @click="view = 'CONFIRMADA'">Activas</button>
@@ -128,7 +158,7 @@ async function confirm() {
     </div>
   </section>
   <ModalDialog
-    v-if="selected"
+    v-if="sessionActive && selected"
     :title="staff ? 'Confirmar recogida' : 'Cancelar reserva propia'"
      :subtitle="copies[selected.copyId]?.recurso.nombre || 'Datos del recurso no disponibles'"
     compact

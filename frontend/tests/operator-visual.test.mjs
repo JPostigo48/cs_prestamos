@@ -356,7 +356,8 @@ test('faltan detalles de titular y ejemplar: no aparecen identificadores en fila
   } finally { app.unmount() }
 })
 
-test('entrega confirmada: una consulta por montaje, una revalidación de reservas y ambas listas', async () => {
+test('entrega confirmada: revalida reservas y ambas listas sin repetir Activos recién consultado', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const reservation = { id: 'reservation-visual', copyId: loan.copyId, userId: loan.userId, requestedAt: '2099-01-01T00:00:00Z', pickupDeadline: '2099-01-01T01:00:00Z', configurationSnapshot: null, status: 'CONFIRMADA' }
   let activeReads = 0, overdueReads = 0, reservationReads = 0, writes = 0
   globalThis.fetch = async (url, options) => {
@@ -377,7 +378,7 @@ test('entrega confirmada: una consulta por montaje, una revalidación de reserva
     assert.equal(writes, 1); assert.equal(reservationReads, 2); assert.equal(activeReads, 2); assert.equal(overdueReads, 2)
     assert.match(text(app.root), /Entrega confirmada/)
     await event(find(app.root, 'button', 'Activos'), 'click'); await flush()
-    assert.equal(activeReads, 3); assert.equal(reservationReads, 2)
+    assert.equal(activeReads, 2); assert.equal(reservationReads, 2)
     assert.match(text(app.root), /Titular/)
   } finally { app.unmount() }
 })

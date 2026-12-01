@@ -83,13 +83,12 @@ test('estructura del detalle: confirmar reserva no recarga/desmonta el diálogo'
   assert.ok(reservation)
   const event = name => reservation.props.find(p => p.type === 7 && p.name === 'on' && p.arg?.content === name)?.exp?.content
   assert.equal(event('created'), 'reservationUpdated')
-  // El manejador nombrado añade la consulta de operaciones propias, pero no
-  // refresca recurso/copias ni cierra el diálogo hasta el cierre explícito.
+  // El recibo no recarga el detalle. El cierre en la misma vista vuelve a
+  // consultar tanto las operaciones propias como la disponibilidad.
   const updated = descriptor.scriptSetup.content.match(/function reservationUpdated\(\) \{([^}]+)\}/)?.[1]
   assert.ok(updated)
   assert.match(updated, /reservationChanged\.value = true/)
-  assert.match(updated, /currentOperation\.refresh\(\)/)
-  assert.doesNotMatch(updated, /(?:resource|copies)\.refresh|reserving\.value\s*=/)
+  assert.doesNotMatch(updated, /(?:currentOperation|resource|copies)\.refresh|reserving\.value\s*=/)
   assert.equal(event('close'), 'closeReservation')
-  assert.match(descriptor.scriptSetup.content, /function closeReservation\(\)[\s\S]*reserving\.value = false[\s\S]*if \(reservationChanged\.value\)[\s\S]*copies\.refresh\(\)[\s\S]*resource\.refresh\(\)/)
+  assert.match(descriptor.scriptSetup.content, /function closeReservation\(\)[\s\S]*reserving\.value = false[\s\S]*if \(reservationChanged\.value\)[\s\S]*currentOperation\.refresh\(\)[\s\S]*copies\.refresh\(\)[\s\S]*resource\.refresh\(\)/)
 })

@@ -1,12 +1,13 @@
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import type { PaginationModel } from '../../shared/components/pagination'
-import { useRemote, type RemoteErrorOptions } from '../../shared/composables/useRemote'
+import { useRemote, type ReadContext, type RemoteErrorOptions } from '../../shared/composables/useRemote'
 import type { Page } from './api/loan-contracts'
 
 export function useOperationPage<T>(
   scope: () => string,
   load: (page: number, signal: AbortSignal) => Promise<Page<T>>,
   errorOptions?: RemoteErrorOptions,
+  context?: ReadContext,
 ) {
   const page = ref(1)
   const heading = useTemplateRef<HTMLElement>('operationHeading')
@@ -24,7 +25,7 @@ export function useOperationPage<T>(
   }
   // Otro recurso o filtro invalida el pie; navegar dentro del mismo no.
   watch(scope, () => { page.value = 1; void setPager(null) }, { flush: 'sync' })
-  const remote = useRemote(signal => load(page.value, signal), () => [scope(), page.value], true, errorOptions)
+  const remote = useRemote(signal => load(page.value, signal), () => JSON.stringify([scope(), page.value]), true, errorOptions, context)
   const lastPage = (result: Page<T>) => Math.max(1, Math.ceil(result.total / result.limit))
   const result = computed(() => {
     const data = remote.data.value
