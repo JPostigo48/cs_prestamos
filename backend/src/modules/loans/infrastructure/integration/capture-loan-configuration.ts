@@ -1,10 +1,8 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
-import { Temporal } from 'temporal-polyfill/full';
 import type { PrismaService } from '../../../../shared/infrastructure/prisma/prisma.service.js';
 import { InventoryService } from '../../../inventory/application/use-cases/inventory.service.js';
 import { PrismaInventoryRepository } from '../../../inventory/infrastructure/persistence/prisma/prisma-inventory.repository.js';
 import { reservationNoShowPolicy } from '../../../rules/domain/reservation-no-show-policy.js';
-import { lockLoanInventory } from '../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import type { OfficialPolicyContext } from './official-policy-context.js';
 
 type Runtime = Pick<ReturnType<PrismaService['client']['runtime']>, 'query'>;
@@ -49,7 +47,7 @@ export async function assertActiveInventory(
   tx: Runtime,
   copyId: string,
 ) {
-  await lockLoanInventory(prisma, tx);
+  // El llamador adquirió previamente guardia, usuario y scope completo.
   const copies = await tx.query(
     prisma.sql.public.ejemplares
       .select('recursoId', 'condicionFisica', 'habilitado')
@@ -62,9 +60,8 @@ export async function assertActiveInventory(
     throw new ConflictException('El ejemplar no está apto y habilitado para préstamo.');
   const resources = await tx.query(
     prisma.sql.public.recursos
-      .update({ updatedAt: Temporal.Now.instant() })
+      .select('id', 'categoriaId', 'activo')
       .where((r, f) => f.eq(r.id, copies[0]!.recursoId))
-      .returning('id', 'categoriaId', 'activo')
       .build(),
   );
   if (!resources[0]) throw new NotFoundException('Recurso no encontrado.');
@@ -72,9 +69,8 @@ export async function assertActiveInventory(
     throw new ConflictException('El recurso está inactivo.');
   const categories = await tx.query(
     prisma.sql.public.categorias_recurso
-      .update({ updatedAt: Temporal.Now.instant() })
+      .select('id', 'activo')
       .where((r, f) => f.eq(r.id, resources[0]!.categoriaId))
-      .returning('id', 'activo')
       .build(),
   );
   if (!categories[0]) throw new ConflictException('Categoría no encontrada.');

@@ -1,6 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { loanSchemaTransaction, APPEAL_OPERATION_SCHEMA } from '../../../../loans/infrastructure/loan-schema.js';
 import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { lockLoanAdministration } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
 import {
   instantToDate,
   nullableInstantToDate,
@@ -159,6 +160,7 @@ export class PrismaAppealRepository implements AppealRepository {
 
   async resolve(data: ResolveAppealData): Promise<Appeal> {
     return loanSchemaTransaction(this.prisma, APPEAL_OPERATION_SCHEMA, 'appeals.resolve', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
       const pending = (
         await tx.query(
           this.prisma.sql.public.apelaciones

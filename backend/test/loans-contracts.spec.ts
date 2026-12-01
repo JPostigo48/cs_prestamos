@@ -543,7 +543,8 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
     ).toEqual(expectedSnapshot);
     const writes = db.calls.filter((p) => p.operation === 'update');
     expect(writes.some((p) => p.table === 'recursos')).toBe(true);
-    expect(writes.some((p) => p.table === 'categorias_recurso')).toBe(true);
+    expect(db.calls.some((p) => p.text?.includes('public.categorias_recurso') && p.text.includes('FOR SHARE'))).toBe(true);
+    expect(writes.some((p) => p.table === 'categorias_recurso')).toBe(false);
   });
   it('uses current locked settings for new reservations only; pickup retains the stored deadline/snapshot', async () => {
     // El préstamo previo ya terminó antes de reutilizar el ejemplar. De otro modo,
@@ -556,12 +557,124 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
     const reservation = await reservations.create({ userId, copyId, enforceSingleOpenOperation: false, requestedAt, loanDurationHours: 8 });
     expect(reservation.pickupDeadline.getTime() - requestedAt.getTime()).toBe(75 * 60_000);
     expect(reservation.configurationSnapshot?.reservationSettings).toMatchObject({ version: 2, pickupWaitMinutes: 75 });
-    expect(db.calls.some(p => p.operation === 'lock' && p.text?.includes('configuracion_reservas') && p.text.includes('FOR UPDATE'))).toBe(true);
+    expect(db.calls.some(p => p.operation === 'lock' && p.text?.includes('configuracion_reservas') && p.text.includes('FOR SHARE'))).toBe(true);
     db.rows('configuracion_reservas')[0].pickupWaitMinutes = 1;
     db.rows('configuracion_reservas')[0].weeklySchedule = Array.from({ length: 7 }, (_, i) => ({ day: i + 1, intervals: [] }));
     const picked = await pickupAt(reservation.id, new Date(requestedAt.getTime() + 70 * 60_000));
     expect(picked.reservation.pickupDeadline).toEqual(reservation.pickupDeadline);
     expect(picked.loan.configurationSnapshot).toEqual(reservation.configurationSnapshot);
+  });
+  it('dos altas disjuntas con padres/settings comunes no adquieren exclusión del singleton ni padres', async () => {
+    db.rows('prestamos')[0].estado = 'FINALIZADO';
+    for (const copy of db.rows('ejemplares')) copy.estado = 'DISPONIBLE';
+    const at = new Date(Date.now() + 60_000);
+    const runtime = db.client.runtime();
+    const query = runtime.query.bind(runtime);
+    let secondStatus: string | undefined;
+    let interleaved = false;
+    vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
+      if (!interleaved && plan.text?.includes('configuracion_reservas') && plan.text.includes('FOR SHARE')) {
+        interleaved = true;
+        // Pausar A en settings mientras B termina. El doble comprueba el punto
+        // y los modos solicitados, no la compatibilidad real de locks.
+        const second = await reservations.create({ userId: otherUser, copyId: otherCopy, requestedAt: at, loanDurationHours: 8, enforceSingleOpenOperation: false });
+        secondStatus = second.status;
+      }
+      return query(plan);
+    });
+    const first = await reservations.create({ userId, copyId, requestedAt: at, loanDurationHours: 8, enforceSingleOpenOperation: false });
+    expect(first.status).toBe('CONFIRMADA');
+    expect(secondStatus).toBe('CONFIRMADA');
+    const locks = db.calls.filter(p => p.operation === 'lock').map(p => p.text ?? '');
+    expect(locks.filter(text => text.includes('configuracion_reservas') && text.includes('FOR SHARE'))).toHaveLength(2);
+    expect(locks.filter(text => /configuracion_reservas.*FOR UPDATE|(?:categorias_recurso|recursos).*FOR (?:UPDATE|NO KEY UPDATE)/.test(text))).toHaveLength(0);
+    const shared = db.calls.findIndex(p => p.text?.includes('pg_advisory_xact_lock_shared'));
+    const publication = db.calls.findIndex(p => p.text?.includes('public.versiones_terminos') && p.text.includes('IN SHARE MODE'));
+    const firstUserWrite = db.calls.findIndex(p => p.table === 'usuarios' && p.operation === 'update');
+    const firstInsert = db.calls.findIndex(p => p.table === 'reservas' && p.operation === 'insert');
+    expect(shared).toBeGreaterThanOrEqual(0);
+    expect(publication).toBeGreaterThan(shared);
+    expect(firstUserWrite).toBeGreaterThan(publication);
+    expect(firstInsert).toBeGreaterThan(firstUserWrite);
+  });
+
+  it.each(['ejemplar', 'titular'] as const)('revalida el conflicto de %s tras la espera', async (entity) => {
+    db.rows('prestamos')[0].estado = 'FINALIZADO';
+    for (const copy of db.rows('ejemplares')) copy.estado = 'DISPONIBLE';
+    const competing = db.rows('reservas')[1];
+    competing.estado = 'CANCELADA';
+    if (entity === 'titular') {
+      competing.usuarioId = userId;
+      db.rows('usuarios')[0].tipoUsuario = 'ESTUDIANTE';
+    }
+    const runtime = db.client.runtime();
+    const query = runtime.query.bind(runtime);
+    let waited = false;
+    vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
+      const locksCopy = plan.text?.includes('FROM public.ejemplares WHERE') &&
+        plan.text.includes('FOR NO KEY UPDATE') && plan.values?.[0] === JSON.stringify([otherCopy]);
+      const locksUser = plan.table === 'usuarios' && plan.operation === 'update' &&
+        !Array.isArray(plan.data) && plan.data?.id === userId;
+      if (!waited && (entity === 'ejemplar' ? locksCopy : locksUser)) {
+        waited = true;
+        // Solo hacemos visible la reserva competidora al regresar del lock.
+        competing.estado = 'CONFIRMADA';
+        db.rows('ejemplares')[1].estado = 'RESERVADO';
+      }
+      return query(plan);
+    });
+    await expect(reservations.create({ userId, copyId: entity === 'ejemplar' ? otherCopy : copyId,
+      requestedAt: new Date(Date.now() + 60_000), loanDurationHours: 8, enforceSingleOpenOperation: false,
+    })).rejects.toMatchObject({ status: 409, message: entity === 'ejemplar'
+      ? 'El ejemplar no está disponible.' : 'El estudiante ya tiene una operación abierta.' });
+    expect(waited).toBe(true);
+    expect(db.rows('reservas').filter(r => r.estado === 'CONFIRMADA').map(r => r.id)).toEqual([competing.id]);
+    expect(db.rows('ejemplares').map(r => r.estado)).toEqual(['DISPONIBLE', 'RESERVADO']);
+  });
+
+  it('si B vence esperando su ejemplar, A revierte antes de expirar B y vuelve a competir', async () => {
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(start);
+    const competing = db.rows('reservas')[1];
+    const version = db.rows('versiones_regla').find(r => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!;
+    competing.configurationSnapshot = { reservationNoShow: { termsVersionId: db.rows('versiones_terminos')[0].id, ruleVersionId: version.id } };
+    competing.fechaLimiteRecogida = Temporal.Instant.fromEpochMilliseconds(start + 10_000);
+    db.rows('ejemplares')[1].estado = 'RESERVADO';
+    const runtime = db.client.runtime();
+    const query = runtime.query.bind(runtime);
+    let copyLocks = 0;
+    const trace: string[] = [];
+    const transaction = db.client.transaction.bind(db.client);
+    vi.spyOn(db.client, 'transaction').mockImplementation(async (work) => {
+      try {
+        const result = await transaction(work);
+        trace.push('commit');
+        return result;
+      } catch (error) {
+        trace.push('rollback');
+        throw error;
+      }
+    });
+    vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
+      if (plan.text?.includes('FROM public.usuarios WHERE') && plan.text.includes('FOR NO KEY UPDATE'))
+        trace.push(String(plan.values?.[0]));
+      if (plan.text?.includes('FROM public.ejemplares WHERE') && plan.text.includes('FOR NO KEY UPDATE') &&
+          plan.values?.[0] === JSON.stringify([otherCopy]) && ++copyLocks === 1)
+        vi.setSystemTime(start + 10_001);
+      return query(plan);
+    });
+    const result = await reservations.create({ userId, copyId: otherCopy, requestedAt: new Date(start + 60_000),
+      loanDurationHours: 8, enforceSingleOpenOperation: false });
+    expect(result).toMatchObject({ userId, copyId: otherCopy, status: 'CONFIRMADA' });
+    expect(copyLocks).toBe(3);
+    expect(trace).toEqual([
+      JSON.stringify([userId]), 'rollback',
+      JSON.stringify([otherUser]), 'commit',
+      JSON.stringify([userId]), 'commit',
+    ]);
+    expect(db.rows('reservas').find(r => r.id === competing.id)?.estado).toBe('VENCIDA');
+    expect(db.rows('incumplimientos')).toMatchObject([{ reservaId: competing.id, usuarioId: otherUser }]);
   });
   it('missing settings returns 503 and rolls back copy reservation; no in-memory default', async () => {
     db.rows('ejemplares')[0].estado = 'DISPONIBLE';

@@ -26,7 +26,8 @@ import {
   type RulesTransaction,
 } from './historical-loan-policy.reader.js';
 import { PrismaSanctionRepository } from './prisma-sanction.repository.js';
-import { lockLoanInventory } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
+import { lockLoanAdministration } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+import { lockCirculationScope } from '../../../../loans/infrastructure/integration/loan-operation-scope.js';
 
 export type EpisodeActor = AuditActor | { process: string };
 export interface SynchronizeLoanEpisodes {
@@ -63,8 +64,8 @@ const json = (value: unknown): JsonValue =>
   JSON.parse(JSON.stringify(value)) as JsonValue;
 
 /** No abre transacción, no captura reloj y no devuelve/repara ejemplares.
- * Orden: barrera de inventario/publicación -> usuario -> préstamo ->
- * episodios/calendario/copias. La barrera es reentrante para coordinadores.
+ * Orden: guardia administrativa compartida -> usuario -> scope de padres/copias
+ * -> préstamo -> episodios/calendario. El scope es reentrante en la UoW.
  */
 export class LoanEpisodeEngine {
   constructor(private readonly prisma: PrismaService) {}
@@ -95,7 +96,7 @@ export class LoanEpisodeEngine {
     at: Date,
   ): Promise<LoanEpisodeResult> {
     await assertLoanSchema(this.prisma, data.damage ? LOAN_OPERATION_SCHEMA : SANCTION_OPERATION_SCHEMA, 'episodes.synchronize', tx);
-    await lockLoanInventory(this.prisma, tx);
+    await lockLoanAdministration(this.prisma, tx, 'shared');
     const effectiveAt = data.effectiveAt ?? at;
     if (
       !Number.isFinite(at.getTime()) ||
@@ -124,6 +125,7 @@ export class LoanEpisodeEngine {
       )
     )[0];
     if (!user) throw new NotFoundException('Usuario no encontrado.');
+    await lockCirculationScope(this.prisma, tx, data.userId);
     const result: LoanEpisodeResult = {
       adjustmentIds: [],
       sanctionIds: [],

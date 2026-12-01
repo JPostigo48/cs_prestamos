@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Temporal } from 'temporal-polyfill/full';
 import type { PrismaService } from '../src/shared/infrastructure/prisma/prisma.service.js';
 import { inMemoryPrisma } from './helpers/in-memory-prisma.js';
@@ -8,6 +8,7 @@ import { PrismaViolationRepository } from '../src/modules/rules/infrastructure/p
 import { RegisterViolationUseCase } from '../src/modules/rules/application/use-cases/register-violation.use-case.js';
 import { PrismaRuleRepository } from '../src/modules/rules/infrastructure/persistence/prisma/prisma-rule.repository.js';
 import { SuspensionType } from '../src/modules/rules/domain/entities/usage-rule.js';
+import { lockCirculationScope, lockCirculationUser } from '../src/modules/loans/infrastructure/integration/loan-operation-scope.js';
 
 const at = new Date('2026-11-04T12:00:00.123Z');
 const actor = { accountId: 'account', userId: 'operator' };
@@ -63,18 +64,46 @@ function setup(restricted = true) {
   const prisma = db as unknown as PrismaService;
   const repository = new PrismaSanctionRepository(prisma);
   const cancel = () =>
-    db.client.transaction((tx) =>
-      repository.cancelReservations(
+    db.client.transaction(async (tx) => {
+      await lockCirculationUser(prisma, tx as never, 'user');
+      await lockCirculationScope(prisma, tx as never, 'user');
+      return repository.cancelReservations(
         tx as never,
         'user',
         'Incumplimiento acreditado',
         at,
-      ),
-    );
+      );
+    });
   return { db, prisma, cancel, repository };
 }
 
 describe('cancelación compartida por sanciones/incumplimientos', () => {
+  it('publicador pendiente detiene incumplimiento antes de FK, confianza y cancelación (doble sin aislamiento)', async () => {
+    const { db, prisma } = setup(false);
+    const runtime = db.client.runtime();
+    const query = runtime.query.bind(runtime);
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    vi.spyOn(runtime, 'query').mockImplementation(async plan => {
+      if (plan.text?.includes('public.versiones_regla') && plan.text.includes('IN SHARE MODE')) {
+        entered();
+        await waiting;
+      }
+      return query(plan);
+    });
+    const pending = new PrismaViolationRepository(prisma).createWithPenalty({
+      userId: 'user', ruleId: 'legacy', ruleVersionId: 'legacy-version', occurredAt: at,
+      configuredPenalty: 2, suspensionType: SuspensionType.NONE, suspensionDays: null,
+    });
+    await started;
+    expect(db.calls.some(p => p.table === 'usuarios' && p.operation === 'update')).toBe(false);
+    expect(db.calls.some(p => p.table === 'incumplimientos' && p.operation === 'insert')).toBe(false);
+    release();
+    await pending;
+    expect(db.rows('incumplimientos')).toHaveLength(1);
+  });
   it('cancela solo confirmadas no recogidas, audita motivo y libera apto sin crear NO_SHOW', async () => {
     const { db, cancel } = setup();
     expect(await cancel()).toEqual(['reservation']);
@@ -179,6 +208,15 @@ describe('cancelación compartida por sanciones/incumplimientos', () => {
     expect(db.rows('usuarios')[0]!.confianza).toBe('78.00');
     expect(db.rows('incumplimientos')).toHaveLength(1);
     expect(db.rows('sanciones')[0]!.estado).toBe('FINALIZADA');
+    const guard = db.calls.findIndex(p => p.text?.includes('pg_advisory_xact_lock_shared'));
+    const publication = db.calls.findIndex(p => p.text?.includes('public.versiones_regla') && p.text.includes('IN SHARE MODE'));
+    const user = db.calls.findIndex(p => p.table === 'usuarios' && p.operation === 'update');
+    const violation = db.calls.findIndex(p => p.table === 'incumplimientos' && p.operation === 'insert');
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(publication).toBeGreaterThan(guard);
+    expect(user).toBeGreaterThan(publication);
+    expect(violation).toBeGreaterThan(user);
+    expect(db.calls.slice(violation + 1).some(p => p.text?.includes('IN SHARE MODE'))).toBe(false);
   });
 
   it('NO_SHOW interno 80 a 78 sin suspensión conserva las demás reservas', async () => {

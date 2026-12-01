@@ -75,9 +75,12 @@ function setup(category = 'ELECTRONICOS', balance = 80) {
     evidencias_prestamo: [
       { id: 'evidence', prestamoId: 'loan', tipo: 'PERDIDA' },
     ],
+    recursos: [{ id: 'resource', categoriaId: 'category', activo: false }],
+    categorias_recurso: [{ id: 'category', activo: false }],
     ejemplares: [
       {
         id: 'copy',
+        recursoId: 'resource',
         estado: 'PRESTADO',
         condicionFisica: 'APTO',
         habilitado: true,
@@ -410,8 +413,10 @@ describe('motor histórico de episodios, offline sin clientes ni DB', () => {
     expect(db.rows('incumplimientos')).toHaveLength(0);
     expect(db.rows('sanciones')).toHaveLength(0);
     expect(db.rows('ajustes_incumplimiento')).toHaveLength(0);
-    expect(db.calls[0]!.text).toContain('SHARE ROW EXCLUSIVE MODE NOWAIT');
-    expect(db.calls.filter((p) => p.operation !== 'lock').slice(0, 2).map((p) => [p.table, p.operation])).toEqual([
+    expect(db.calls[0]!.text).toContain('pg_advisory_xact_lock_shared');
+    expect(db.calls.some(p => p.text?.includes('public.usuarios') && p.text.includes('FOR NO KEY UPDATE'))).toBe(true);
+    expect(db.calls.some(p => p.text?.includes('SHARE ROW EXCLUSIVE MODE NOWAIT'))).toBe(false);
+    expect(db.calls.filter((p) => p.operation === 'update').slice(0, 2).map((p) => [p.table, p.operation])).toEqual([
       ['usuarios', 'update'],
       ['prestamos', 'update'],
     ]);

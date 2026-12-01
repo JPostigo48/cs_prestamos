@@ -60,9 +60,8 @@ describe('Categorías: repositorios reales sobre doble SQL offline, no garantía
     const builder = postgres({ contractJson });
     const query = vi.fn();
     for (const rows of [
-      [], // Barrera de inventario.
-      [], // Barrera de publicación.
-      [],
+      [], // Guardia exclusiva.
+      [], // Barrera excepcional de tablas NOWAIT.
       [{ id: categoryId, nombre: 'Vacía' }],
       [],
       [],
@@ -90,20 +89,14 @@ describe('Categorías: repositorios reales sobre doble SQL offline, no garantía
       ),
     ).toBe(1);
     expect(query.mock.calls[0][0].meta.lane).toBe('raw');
-    expect(query.mock.calls[0][0].ast.parts.join('')).toContain(
-      'SHARE ROW EXCLUSIVE MODE NOWAIT',
-    );
+    expect(query.mock.calls[0][0].ast.parts.join('')).toContain('pg_advisory_xact_lock(731025');
     expect(query.mock.calls[1][0].meta.lane).toBe('raw');
     expect(query.mock.calls[1][0].ast.parts.join('')).toContain(
-      'SHARE MODE NOWAIT',
-    );
-    expect(query.mock.calls[2][0].meta.lane).toBe('raw');
-    expect(query.mock.calls[2][0].ast.parts.join('')).toContain(
       'SHARE ROW EXCLUSIVE MODE NOWAIT',
     );
     expect(
       query.mock.calls
-        .slice(3)
+        .slice(2)
         .every(([plan]) => plan.ast && plan.meta.lane === 'dsl'),
     ).toBe(true);
   });
@@ -217,8 +210,11 @@ describe('Categorías: repositorios reales sobre doble SQL offline, no garantía
       'recursos',
       'categorias_recurso',
     ]);
-    const lock = db.calls.findIndex((p) => p.operation === 'lock');
+    const guard = db.calls.findIndex((p) => p.text?.includes('pg_advisory_xact_lock(731025'));
+    const lock = db.calls.findIndex((p) => p.text?.includes('SHARE ROW EXCLUSIVE MODE NOWAIT'));
+    expect(guard).toBeGreaterThanOrEqual(0);
     expect(lock).toBeGreaterThanOrEqual(0);
+    expect(guard).toBeLessThan(lock);
     expect(db.calls[lock].text).toContain('SHARE ROW EXCLUSIVE MODE NOWAIT');
     expect(
       db.calls

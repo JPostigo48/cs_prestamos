@@ -11,7 +11,9 @@ describe('PrismaReservationRepository', () => {
     async (enforceSingleOpenOperation) => {
       const db = inMemoryPrisma({
         usuarios: [{ id: 'user', vinculacionVigente: false }],
-        ejemplares: [{ id: 'copy', estado: 'DISPONIBLE' }],
+        ejemplares: [{ id: 'copy', recursoId: 'resource', estado: 'DISPONIBLE' }],
+        recursos: [{ id: 'resource', categoriaId: 'category' }],
+        categorias_recurso: [{ id: 'category' }],
       });
       const repository = new PrismaReservationRepository(db as any);
       await expect(
@@ -76,7 +78,6 @@ describe('PrismaReservationRepository', () => {
     expect(expiryWrites.map((p) => p.table)).toEqual([
       'usuarios',
       'reservas',
-      'ejemplares',
       'ejemplares',
     ]);
     expect(db.rows('ejemplares')[0].estado).toBe('DISPONIBLE');

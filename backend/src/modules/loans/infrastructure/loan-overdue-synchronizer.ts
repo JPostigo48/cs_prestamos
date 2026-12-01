@@ -1,5 +1,7 @@
-import { lockLoanInventory } from '../../../shared/infrastructure/prisma/lock-loan-inventory.js';
-import { assertLoanSchema, loanSchemaTransaction, SANCTION_OPERATION_SCHEMA } from './loan-schema.js';
+import { lockLoanAdministration, LoanScopeChangedError } from '../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+import { lockPublishedLoanPolicy } from '../../../shared/infrastructure/prisma/lock-loan-inventory.js';
+import { lockCirculationScope } from './integration/loan-operation-scope.js';
+import { assertLoanSchema, scopedLoanTransaction, SANCTION_OPERATION_SCHEMA } from './loan-schema.js';
 import {
   ConflictException,
   Injectable,
@@ -192,13 +194,15 @@ export class LoanOverdueSynchronizer {
 
   async reconcileScopedRestriction(reservationId: string): Promise<void> {
     await this.assertAvailable();
-    await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
       const reservation = (await tx.query(this.prisma.sql.public.reservas.select('usuarioId')
         .where((r, f) => f.eq(r.id, reservationId)).where((r, f) => f.eq(r.estado, 'CONFIRMADA'))
         .limit(1).build()))[0];
       if (!reservation) return;
       await this.lockUser(tx, reservation.usuarioId);
+      await lockCirculationScope(this.prisma, tx, reservation.usuarioId);
       const now = new Date();
       if (!(await tx.query(this.due(now, 1, null, reservation.usuarioId).build())).length) return;
       await new PrismaSanctionRepository(this.prisma).cancelReservations(tx, reservation.usuarioId,
@@ -210,13 +214,18 @@ export class LoanOverdueSynchronizer {
    * Sin trabajo devuelve SETTLED; el resultado de planificación NO es autorización. */
   async executeLoan(loanId: string): Promise<'APPLIED' | 'SETTLED'> {
     await this.assertAvailable();
-    return loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    return scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
       const rows = await tx.query(this.prisma.sql.public.prestamos.select('usuarioId')
         .where((r, f) => f.eq(r.id, loanId)).limit(1).build());
       if (!rows[0]) throw new ConflictException('Préstamo no encontrado.');
       const userId = rows[0].usuarioId;
       await this.lockUser(tx, userId);
+      await lockCirculationScope(this.prisma, tx, userId);
+      const current = (await tx.query(this.prisma.sql.public.prestamos.select('usuarioId')
+        .where((r, f) => f.eq(r.id, loanId)).limit(1).build()))[0];
+      if (!current || current.usuarioId !== userId) throw new LoanScopeChangedError();
       const result = await this.synchronizePending(tx, userId, loanId, 0);
       await this.cancelRestricted(tx, userId, new Date());
       return result === 'APPLIED' ? 'APPLIED' : 'SETTLED';
@@ -239,9 +248,11 @@ export class LoanOverdueSynchronizer {
   async reconcileRestriction(userId: string, expectedAt: Date): Promise<boolean> {
     if (!Number.isFinite(expectedAt.getTime())) throw new RangeError('Fecha inválida.');
     await this.assertAvailable();
-    return loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    return scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
       await this.lockUser(tx, userId);
+      await lockCirculationScope(this.prisma, tx, userId);
       const now = new Date();
       if (now < expectedAt) return false;
       return Boolean(await this.cancelRestricted(tx, userId, now));
@@ -260,7 +271,7 @@ export class LoanOverdueSynchronizer {
 
   async lockUser(tx: RulesTransaction, userId: string): Promise<void> {
     await assertLoanSchema(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', tx);
-    await lockLoanInventory(this.prisma, tx);
+    await lockLoanAdministration(this.prisma, tx, 'shared');
     const rows = await tx.query(
       this.prisma.sql.public.usuarios
         .update({ id: userId })
@@ -298,9 +309,11 @@ export class LoanOverdueSynchronizer {
   }
 
   async synchronizeLoan(userId: string, loanId: string): Promise<void> {
-    await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
       await this.lockUser(tx, userId);
+      await lockCirculationScope(this.prisma, tx, userId);
       await this.synchronizeLockedLoan(tx, userId, loanId);
     });
   }
@@ -316,8 +329,11 @@ export class LoanOverdueSynchronizer {
     do {
       const rows = await this.candidates(at, USER_PAGE_SIZE, after, userId);
       for (const row of rows) {
-        const result = await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
+        const result = await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
+          await lockLoanAdministration(this.prisma, tx, 'shared');
+          await lockPublishedLoanPolicy(this.prisma, tx);
           await this.lockUser(tx, userId);
+          await lockCirculationScope(this.prisma, tx, userId);
           return this.synchronizePending(tx, userId, row.id, work);
         });
         if (result === 'PENDING') {
@@ -329,9 +345,11 @@ export class LoanOverdueSynchronizer {
       }
       hasMore = !pending && rows.length === USER_PAGE_SIZE;
     } while (hasMore);
-    await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
       await this.lockUser(tx, userId);
+      await lockCirculationScope(this.prisma, tx, userId);
       await this.cancelRestricted(tx, userId, new Date());
     });
     if (pending) throw this.pendingError();

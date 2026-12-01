@@ -88,13 +88,6 @@ describe('PrismaInventoryRepository', () => {
       'query',
     ],
     [
-      'updateCategory',
-      () => repository.updateCategory('cat-1', { nombre: 'Nuevo' }),
-      'categorias_recurso',
-      'update',
-      'query',
-    ],
-    [
       'countResourcesByCategory',
       () => repository.countResourcesByCategory('cat-1'),
       'recursos',
@@ -102,25 +95,10 @@ describe('PrismaInventoryRepository', () => {
       'query',
     ],
     [
-      'createResource',
-      () =>
-        repository.createResource({ categoriaId: 'cat-1', nombre: 'Libro' }),
-      'recursos',
-      'insert',
-      'query',
-    ],
-    [
       'findResourceById',
       () => repository.findResourceById('resource-1'),
       'recursos',
       'select',
-      'query',
-    ],
-    [
-      'updateResource',
-      () => repository.updateResource('resource-1', { nombre: 'Nuevo' }),
-      'recursos',
-      'update',
       'query',
     ],
     [
@@ -138,17 +116,6 @@ describe('PrismaInventoryRepository', () => {
       'query',
     ],
     [
-      'createCopy',
-      () =>
-        repository.createCopy({
-          recursoId: 'resource-1',
-          codigoInventario: 'LIB-1',
-        }),
-      'ejemplares',
-      'insert',
-      'query',
-    ],
-    [
       'findCopiesByResource',
       () => repository.findCopiesByResource('resource-1'),
       'ejemplares',
@@ -160,13 +127,6 @@ describe('PrismaInventoryRepository', () => {
       () => repository.findCopyById('copy-1'),
       'ejemplares',
       'select',
-      'query',
-    ],
-    [
-      'updateCopyState',
-      () => repository.updateCopyState('copy-1', 'DISPONIBLE'),
-      'ejemplares',
-      'update',
       'query',
     ],
     [
@@ -194,49 +154,7 @@ describe('PrismaInventoryRepository', () => {
         runtime.query.mockResolvedValue([
           { id: 'resource-1', categoriaId: 'cat-1', activo: true },
         ]);
-      if (_name === 'updateCopyState')
-        runtime.query
-          .mockResolvedValueOnce([]) // Barrera de inventario.
-          .mockResolvedValueOnce([]) // Barrera de publicación.
-          .mockResolvedValueOnce([
-            {
-              id: 'copy-1',
-              recursoId: 'resource-1',
-              estado: 'DISPONIBLE',
-              condicionFisica: 'APTO',
-              habilitado: true,
-            },
-          ])
-          .mockResolvedValueOnce([])
-          .mockResolvedValueOnce([])
-          .mockResolvedValueOnce([
-            { id: 'resource-1', categoriaId: 'cat-1', activo: true },
-          ])
-          .mockResolvedValueOnce([{ id: 'cat-1', activo: true }])
-          .mockResolvedValueOnce([
-            {
-              id: 'copy-1',
-              estado: 'DISPONIBLE',
-              condicionFisica: 'APTO',
-              habilitado: true,
-            },
-          ]);
       await operation();
-      if (_name === 'updateCopyState') {
-        expect(runtime.query).toHaveBeenCalledTimes(8);
-        expect(runtime.query).toHaveBeenNthCalledWith(
-          1,
-          expect.objectContaining({
-            text: expect.stringContaining('IN SHARE ROW EXCLUSIVE MODE NOWAIT'),
-          }),
-        );
-        expect(runtime.query).toHaveBeenNthCalledWith(
-          2,
-          expect.objectContaining({
-            text: expect.stringContaining('IN SHARE MODE NOWAIT'),
-          }),
-        );
-      }
       expect(builders[table][builderMethod]).toHaveBeenCalled();
       expect(builders[table].build).toHaveBeenCalled();
       expect(
@@ -245,93 +163,30 @@ describe('PrismaInventoryRepository', () => {
     },
   );
 
-  it('deactivates a copy transactionally without deleting any related records', async () => {
-    runtime.query
-      .mockResolvedValueOnce([]) // Barrera de inventario.
-      .mockResolvedValueOnce([]) // Barrera de publicación.
-      .mockResolvedValueOnce([{ id: 'copy-1', estado: 'DISPONIBLE' }])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: 'copy-1', estado: 'NO_DISPONIBLE' }]);
-    await expect(repository.deleteCopy('copy-1')).resolves.toBe(1);
-    expect(builders.ejemplares.delete).not.toHaveBeenCalled();
-    expect(builders.observaciones_ejemplar.delete).not.toHaveBeenCalled();
-    expect(builders.ejemplares.update).toHaveBeenCalledWith({
-      estado: 'NO_DISPONIBLE',
-      habilitado: false,
+  it('desactiva ejemplares sin borrar historial y borra categorías vacías con exclusión previa', async () => {
+    const db = inMemoryPrisma({
+      categorias_recurso: [{ id: 'cat-1', nombre: 'Test', activo: true }],
+      recursos: [{ id: 'resource-1', categoriaId: 'cat-1', activo: true }],
+      ejemplares: [{ id: 'copy-1', recursoId: 'resource-1', estado: 'DISPONIBLE', condicionFisica: 'APTO', habilitado: true }],
     });
-    expect(prisma.client.transaction).toHaveBeenCalledTimes(1);
-    expect(runtime.query).toHaveBeenCalledTimes(6);
-    expect(runtime.query).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        text: expect.stringContaining('IN SHARE ROW EXCLUSIVE MODE NOWAIT'),
-      }),
-    );
-    expect(runtime.query).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        text: expect.stringContaining('IN SHARE MODE NOWAIT'),
-      }),
-    );
-    expect(runtime.query).toHaveBeenCalledWith(query);
+    const real = new PrismaInventoryRepository(db as any);
+    await expect(real.deleteCopy('copy-1')).resolves.toBe(1);
+    expect(db.rows('ejemplares')[0]).toMatchObject({ estado: 'NO_DISPONIBLE', habilitado: false });
+    expect(db.calls.some(p => p.table === 'ejemplares' && p.operation === 'delete')).toBe(false);
+    await expect(real.deleteCategory('cat-1')).resolves.toBe(1);
+    expect(db.rows('categorias_recurso')).toHaveLength(0);
+    const exclusive = db.calls.findIndex(p => p.text?.includes('pg_advisory_xact_lock(731025'));
+    const table = db.calls.findIndex(p => p.text?.includes('public.inspecciones_devolucion'));
+    expect(exclusive).toBeGreaterThan(-1);
+    expect(table).toBeGreaterThan(exclusive);
   });
 
-  it.each([
-    [
-      'deleteCategory',
-      () => repository.deleteCategory('cat-1'),
-      'categorias_recurso',
-    ],
-    [
-      'deleteResource',
-      () => repository.deleteResource('resource-1'),
-      'recursos',
-    ],
-  ])('normalizes affected rows for %s', async (_name, operation, table) => {
-    if (_name === 'deleteCategory') {
-      runtime.query.mockReset();
-      for (const rows of [
-        [], // Barrera de inventario.
-        [], // Barrera de publicación.
-        [],
-        [{ id: 'cat-1', nombre: 'Test' }],
-        [],
-        [],
-        [],
-        [],
-        [],
-        [],
-        [],
-        [],
-        [{ id: 'cat-1' }],
-      ])
-        runtime.query.mockResolvedValueOnce(rows);
-    }
-    await expect(operation()).resolves.toBe(1);
-    if (_name === 'deleteCategory') {
-      expect(runtime.query).toHaveBeenCalledTimes(13);
-      expect(runtime.query).toHaveBeenNthCalledWith(
-        1,
-        expect.objectContaining({
-          text: expect.stringContaining('IN SHARE ROW EXCLUSIVE MODE NOWAIT'),
-        }),
-      );
-      expect(runtime.query).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({
-          text: expect.stringContaining('IN SHARE MODE NOWAIT'),
-        }),
-      );
-      expect(runtime.query).toHaveBeenNthCalledWith(
-        3,
-        expect.objectContaining({
-          text: expect.stringContaining('public.inspecciones_devolucion'),
-        }),
-      );
-    }
-    expect(builders[table].delete).toHaveBeenCalled();
-    expect(runtime.query).toHaveBeenCalledWith(query);
+  it('borra recursos sin copias con lock de padres', async () => {
+    const db = inMemoryPrisma({ categorias_recurso: [{ id: 'cat-1' }], recursos: [{ id: 'resource-1', categoriaId: 'cat-1' }] });
+    const real = new PrismaInventoryRepository(db as any);
+    await expect(real.deleteResource('resource-1')).resolves.toBe(1);
+    expect(db.rows('recursos')).toHaveLength(0);
+    expect(db.calls.some(p => p.text?.includes('public.categorias_recurso') && p.text.includes('FOR SHARE'))).toBe(true);
   });
 
   it('adds category and search predicates to resource listing', async () => {

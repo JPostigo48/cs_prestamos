@@ -1,4 +1,3 @@
-import { lockLoanInventory } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import { lockPublishedLoanPolicy } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import { PrismaTermsRepository } from '../../../../rules/infrastructure/persistence/prisma/prisma-terms.repository.js';
 import { OfficialPolicyContext } from '../../integration/official-policy-context.js';
@@ -43,7 +42,13 @@ import {
 import { registerReservationNoShow } from '../../integration/reservation-no-show.js';
 import { LoanJobMonitor } from '../../loan-job-monitor.js';
 import { SchemaCapabilityUnavailableException } from '../../../../../shared/infrastructure/prisma/schema-capabilities.js';
-import { assertLoanSchema, loanFailureDiagnostic, loanSchemaTransaction, SANCTION_OPERATION_SCHEMA } from '../../loan-schema.js';
+import { assertLoanSchema, loanFailureDiagnostic, scopedLoanTransaction, SANCTION_OPERATION_SCHEMA } from '../../loan-schema.js';
+import { lockCirculationScope, lockCirculationUser } from '../../integration/loan-operation-scope.js';
+import { lockLoanAdministration, LoanScopeChangedError } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+
+class PendingCopyExpiry extends Error {
+  constructor(readonly reservationId: string) { super('Vencimiento de otra reserva antes de reservar.'); }
+}
 
 @Injectable()
 export class PrismaReservationRepository implements ReservationRepository {
@@ -205,9 +210,10 @@ export class PrismaReservationRepository implements ReservationRepository {
     // No reevaluar a B si no hay ninguna candidata vencida.
     await this.expireForCopy(data.copyId, new Date());
     await this.expireForUser(data.userId, new Date());
-    try {
-      const rows = await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.create', async (tx) => {
-        await lockLoanInventory(this.prisma, tx);
+    for (let copyAttempt = 0; copyAttempt < 3; copyAttempt++) try {
+      const rows = await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.create', async (tx) => {
+        await lockLoanAdministration(this.prisma, tx, 'shared');
+        await lockPublishedLoanPolicy(this.prisma, tx);
         const policies = new OfficialPolicyContext(this.prisma, tx);
         // Todos los tipos de usuario se serializan con la baja administrativa.
         const users = await tx.query(
@@ -219,6 +225,14 @@ export class PrismaReservationRepository implements ReservationRepository {
         );
         if (!users[0])
           return { error: new ConflictException('El usuario no es elegible para préstamos.') };
+        await lockCirculationScope(this.prisma, tx, data.userId, [data.copyId]);
+        // Nunca procesar la B vencida reteniendo el lock de A. Descubrirla
+        // bajo el scope de A, abortar y resolverla en una UoW independiente.
+        const occupying = await tx.query(this.prisma.sql.public.reservas
+          .select('id', 'fechaLimiteRecogida').where((r, f) => f.eq(r.ejemplarId, data.copyId))
+          .where((r, f) => f.eq(r.estado, 'CONFIRMADA')).build());
+        const due = occupying.find(r => instantToDate(r.fechaLimiteRecogida) < new Date());
+        if (due) throw new PendingCopyExpiry(due.id);
         const eligibilityError = await this.overdue.recheckLocked(
           tx,
           data.userId,
@@ -261,12 +275,11 @@ export class PrismaReservationRepository implements ReservationRepository {
         }
         const copies = await tx.query(
           this.prisma.sql.public.ejemplares
-            .update({ id: data.copyId })
+            .select('id')
             .where((row, fns) => fns.eq(row.id, data.copyId))
             .where((row, fns) => fns.eq(row.estado, 'DISPONIBLE'))
             .where((row, fns) => fns.eq(row.condicionFisica, 'APTO'))
             .where((row, fns) => fns.eq(row.habilitado, true))
-            .returning('id')
             .build(),
         );
         if (!copies[0])
@@ -285,7 +298,7 @@ export class PrismaReservationRepository implements ReservationRepository {
           if (error instanceof HttpException) return { error };
           throw error;
         }
-        const settings = await readReservationSettings(this.prisma, tx, true);
+        const settings = await readReservationSettings(this.prisma, tx, 'share');
         const pickupDeadline = calculatePickupDeadline(
           data.requestedAt,
           settings,
@@ -349,6 +362,10 @@ export class PrismaReservationRepository implements ReservationRepository {
       if ('error' in rows) throw rows.error;
       return this.map(rows);
     } catch (error) {
+      if (error instanceof PendingCopyExpiry) {
+        await this.expireById(error.reservationId, new Date());
+        continue;
+      }
       if (error instanceof HttpException) throw error;
       const diagnostic = loanFailureDiagnostic(error);
       this.logger.error(`reservations.create: ${diagnostic}`);
@@ -356,6 +373,7 @@ export class PrismaReservationRepository implements ReservationRepository {
         throw new ServiceUnavailableException('La conexión con la base de datos no está disponible.');
       throw new InternalServerErrorException('No se pudo confirmar la reserva. Consulta tus reservas antes de volver a intentar.');
     }
+    throw new ServiceUnavailableException('El ejemplar cambió durante el vencimiento; reintente la reserva.');
   }
 
   async findById(reservationId: string): Promise<Reservation | null> {
@@ -382,8 +400,9 @@ export class PrismaReservationRepository implements ReservationRepository {
   ): Promise<{ reservation: Reservation; loan: Loan }> {
     await assertLoanSchema(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.pickup');
     await this.expireById(reservationId, new Date());
-    const result = await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.pickup', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    const result = await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.pickup', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
       const policies = new OfficialPolicyContext(this.prisma, tx);
       const reservations = await tx.query(
         this.select()
@@ -391,13 +410,22 @@ export class PrismaReservationRepository implements ReservationRepository {
           .limit(1)
           .build(),
       );
-      const reservation = reservations[0];
+      let reservation = reservations[0];
       if (!reservation)
         throw new ConflictException('La reserva no existe.');
       if (reservation.estado !== 'CONFIRMADA')
         throw new ConflictException(reservation.estado === 'VENCIDA'
           ? 'La ventana de recogida venció.'
           : 'La reserva ya no está disponible para recogida.');
+      if (!(await lockCirculationUser(this.prisma, tx, reservation.usuarioId)))
+        return { error: new ConflictException('El usuario no es elegible para préstamos.') };
+      await lockCirculationScope(this.prisma, tx, reservation.usuarioId, [reservation.ejemplarId]);
+      const current = (await tx.query(this.select().where((r, f) => f.eq(r.id, reservationId)).limit(1).build()))[0];
+      if (!current || current.usuarioId !== reservation.usuarioId || current.ejemplarId !== reservation.ejemplarId)
+        throw new LoanScopeChangedError();
+      if (current.estado !== 'CONFIRMADA')
+        throw new ConflictException('La reserva ya no está disponible para recogida.');
+      reservation = current;
       const users = await tx.query(
         this.prisma.sql.public.usuarios
           .update({ id: reservation.usuarioId })
@@ -440,9 +468,8 @@ export class PrismaReservationRepository implements ReservationRepository {
         return { error: new ConflictException('La reserva ya fue procesada.') };
       await tx.query(
         this.prisma.sql.public.ejemplares
-          .update({ id: reservation.ejemplarId })
+          .select('id')
           .where((r, f) => f.eq(r.id, reservation.ejemplarId))
-          .returning('id')
           .build(),
       );
       try {
@@ -589,8 +616,8 @@ export class PrismaReservationRepository implements ReservationRepository {
   }
 
   async cancel(data: CancelReservationData): Promise<Reservation> {
-    const result = await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.cancel', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    const result = await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.cancel', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
       const initial = (
         await tx.query(
           this.select()
@@ -604,6 +631,10 @@ export class PrismaReservationRepository implements ReservationRepository {
       if (initial.usuarioId !== data.userId)
         return { error: new ConflictException('La reserva no pertenece al usuario autenticado.') };
       await this.overdue.lockUser(tx, initial.usuarioId);
+      await lockCirculationScope(this.prisma, tx, initial.usuarioId, [initial.ejemplarId]);
+      const current = (await tx.query(this.select().where((r, f) => f.eq(r.id, data.reservationId)).limit(1).build()))[0];
+      if (!current || current.usuarioId !== initial.usuarioId || current.ejemplarId !== initial.ejemplarId)
+        throw new LoanScopeChangedError();
       const eligibilityError = await this.overdue.recheckLocked(
         tx,
         initial.usuarioId,
@@ -626,9 +657,8 @@ export class PrismaReservationRepository implements ReservationRepository {
         };
       await tx.query(
         this.prisma.sql.public.ejemplares
-          .update({ id: locked.ejemplarId })
+          .select('id')
           .where((r, f) => f.eq(r.id, locked.ejemplarId))
-          .returning('id')
           .build(),
       );
       data = { ...data, cancelledAt: new Date() };
@@ -770,8 +800,12 @@ export class PrismaReservationRepository implements ReservationRepository {
       )
     )[0];
     if (!candidate) return null;
-    const result = await loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.expire', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    const result = await scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'reservations.expire', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      const snapshot = (await tx.query(this.select().where((r, f) => f.eq(r.id, reservationId)).limit(1).build()))[0];
+      if (!snapshot || snapshot.estado !== 'CONFIRMADA' ||
+          instantToDate(snapshot.fechaLimiteRecogida) >= at) return { error: null, expired: null };
+      if (snapshot.usuarioId !== candidate.usuarioId) throw new LoanScopeChangedError();
       const users = await tx.query(
         this.prisma.sql.public.usuarios.update({ id: candidate.usuarioId })
           .where((r, f) => f.eq(r.id, candidate.usuarioId))
@@ -779,6 +813,10 @@ export class PrismaReservationRepository implements ReservationRepository {
       );
       if (!users[0])
         throw new ServiceUnavailableException('No se pudo bloquear el titular de la reserva.');
+      await lockCirculationScope(this.prisma, tx, candidate.usuarioId, [snapshot.ejemplarId]);
+      const current = (await tx.query(this.select().where((r, f) => f.eq(r.id, reservationId)).limit(1).build()))[0];
+      if (!current || current.usuarioId !== candidate.usuarioId || current.ejemplarId !== snapshot.ejemplarId)
+        throw new LoanScopeChangedError();
       const eligibilityError = await this.overdue.recheckLocked(tx, candidate.usuarioId);
       if (eligibilityError) return { error: eligibilityError, expired: null };
       return { error: null, expired: await this.expireLocked(tx, candidate, at) };

@@ -6,11 +6,10 @@ type Runtime = Pick<ReturnType<PrismaService['client']['runtime']>, 'query'>;
 // Las claves son los runtimes de transacción, no la conexión/pool. Una promesa
 // compartida evita repetir SQL incluso si dos helpers se llaman a la vez.
 const held = new WeakMap<Runtime, {
-  inventory?: Promise<void>;
   publication?: Promise<void>;
 }>();
 
-function once(tx: Runtime, phase: 'inventory' | 'publication', acquire: () => Promise<void>) {
+function once(tx: Runtime, phase: 'publication', acquire: () => Promise<void>) {
   let state = held.get(tx);
   if (!state) {
     state = {};
@@ -41,36 +40,8 @@ function isLockUnavailable(error: unknown): boolean {
   return false;
 }
 
-/** Barrera global de escritores, ANTES de cualquier fila de circulación/inventario.
- * También protege escritores simples que usan ROW EXCLUSIVE implícito. NOWAIT
- * impide ciclos con editores externos que ya tienen filas/tablas bloqueadas.
- * Reentrante en una misma transacción. No elimina los chequeos de actividad.
- */
-export async function lockLoanInventory(prisma: PrismaService, tx: Runtime) {
-  await once(tx, 'inventory', async () => {
-    try {
-      await tx.query(
-        prisma.client.raw.sql`
-      LOCK TABLE public.categorias_recurso, public.recursos, public.ejemplares
-      IN SHARE ROW EXCLUSIVE MODE NOWAIT
-    `
-          .returnsRow({})
-          .build(),
-      );
-    } catch (error) {
-      if (!isLockUnavailable(error)) throw error;
-      throw new LoanInventoryContentionException(
-        'El inventario está siendo modificado; reintente.',
-        { cause: error },
-      );
-    }
-  });
-  // Orden global de fases: inventario -> publicación -> filas. Nunca descubrir
-  // contención de publicación después de escribir consecuencias del usuario.
-  await lockPublishedLoanPolicy(prisma, tx);
-}
-
-/** SHARE bloquea INSERT/UPDATE/DELETE de publicación hasta confirmar la operación. */
+/** Orden de la UoW: guardia admin compartida -> publicación SHARE -> filas/FK -> settings SHARE.
+ * SHARE bloquea INSERT/UPDATE/DELETE de publicación hasta confirmar la operación. */
 export async function lockPublishedLoanPolicy(
   prisma: PrismaService,
   tx: Runtime,
@@ -80,7 +51,7 @@ export async function lockPublishedLoanPolicy(
       await tx.query(
         prisma.client.raw.sql`
     LOCK TABLE public.reglas_uso, public.versiones_regla, public.versiones_terminos
-    IN SHARE MODE NOWAIT
+    IN SHARE MODE
     `
           .returnsRow({})
           .build(),
@@ -93,4 +64,19 @@ export async function lockPublishedLoanPolicy(
       );
     }
   });
+}
+
+/** Los writers de publicación adquieren exclusión antes de cualquier DML;
+ * lectores SHARE pueden coexistir y esperan al publicador en vez de fallar. */
+const publicationWriters = new WeakMap<Runtime, Promise<void>>();
+export function lockLoanPolicyWriter(prisma: PrismaService, tx: Runtime): Promise<void> {
+  const previous = publicationWriters.get(tx);
+  if (previous) return previous;
+  const pending = (async () => { await tx.query(prisma.client.raw.sql`
+    LOCK TABLE public.reglas_uso, public.versiones_regla, public.versiones_terminos
+    IN SHARE ROW EXCLUSIVE MODE
+  `.returnsRow({}).build()); })();
+  publicationWriters.set(tx, pending);
+  void pending.catch(() => { if (publicationWriters.get(tx) === pending) publicationWriters.delete(tx); });
+  return pending;
 }

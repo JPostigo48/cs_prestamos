@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { committedDeadlineTransaction, PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { lockLoanPolicyWriter } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import type {
   RuleStatus,
   RuleVersion,
@@ -21,6 +22,7 @@ export class PrismaRuleRepository implements RuleRepository {
 
   async create(data: RuleVersionData): Promise<UsageRule> {
     return committedDeadlineTransaction(this.prisma, async (tx) => {
+      await lockLoanPolicyWriter(this.prisma, tx);
       const rule = (await tx.query(this.prisma.sql.public.reglas_uso.insert([{}]).returning('id').build()))[0];
       const version = (await tx.query(this.prisma.sql.public.versiones_regla.insert([{ reglaId: rule.id, numero: 1, titulo: data.title, descripcion: data.description, penalizacionPorcentual: data.penaltyPercentage.toFixed(2), consecuencia: data.consequence, tipoSuspension: data.suspensionType, diasSuspension: data.suspensionDays ?? null, estado: 'ACTIVA' }]).returning('id').build()))[0];
       await tx.query(this.prisma.sql.public.reglas_uso.update({ versionVigenteId: version.id }).where((r, f) => f.eq(r.id, rule.id)).build());
@@ -37,12 +39,14 @@ export class PrismaRuleRepository implements RuleRepository {
   }
 
   async addVersion(ruleId: string, data: RuleVersionData): Promise<RuleVersion> {
-    const rule = await this.findById(ruleId);
-    if (!rule) throw new Error('Regla no encontrada.');
-    const number = Math.max(0, ...rule.versions.map((v) => v.number)) + 1;
     return committedDeadlineTransaction(this.prisma, async (tx) => {
-      const [previous] = await tx.query(this.prisma.sql.public.reglas_uso.update({ id: ruleId })
-        .where((r, f) => f.eq(r.id, ruleId)).returning('versionVigenteId').build());
+      await lockLoanPolicyWriter(this.prisma, tx);
+      const versions = await tx.query(this.prisma.sql.public.versiones_regla.select('numero')
+        .where((r, f) => f.eq(r.reglaId, ruleId)).build());
+      const number = Math.max(0, ...versions.map(v => v.numero)) + 1;
+      const [previous] = await tx.query(this.prisma.client.raw.sql`
+        SELECT "versionVigenteId"::text AS "versionVigenteId" FROM public.reglas_uso WHERE id = ${ruleId}::uuid FOR NO KEY UPDATE
+      `.returnsRow({ versionVigenteId: 'pg/text@1' }).build());
       const rows = await tx.query(this.prisma.sql.public.versiones_regla.insert([{ reglaId: ruleId, numero: number, titulo: data.title, descripcion: data.description, penalizacionPorcentual: data.penaltyPercentage.toFixed(2), consecuencia: data.consequence, tipoSuspension: data.suspensionType, diasSuspension: data.suspensionDays ?? null, estado: 'ACTIVA' }]).returning('id','reglaId','numero','titulo','descripcion','penalizacionPorcentual','consecuencia','tipoSuspension','diasSuspension','estado').build());
       const version = rows[0];
       await tx.query(this.prisma.sql.public.reglas_uso.update({ versionVigenteId: version.id }).where((r, f) => f.eq(r.id, ruleId)).build());
@@ -54,8 +58,10 @@ export class PrismaRuleRepository implements RuleRepository {
 
   async setStatus(ruleId: string, status: RuleStatus): Promise<RuleVersion> {
     return committedDeadlineTransaction(this.prisma, async (tx) => {
-      const [rule] = await tx.query(this.prisma.sql.public.reglas_uso.update({ id: ruleId })
-        .where((r, f) => f.eq(r.id, ruleId)).returning('versionVigenteId').build());
+      await lockLoanPolicyWriter(this.prisma, tx);
+      const [rule] = await tx.query(this.prisma.client.raw.sql`
+        SELECT "versionVigenteId"::text AS "versionVigenteId" FROM public.reglas_uso WHERE id = ${ruleId}::uuid FOR NO KEY UPDATE
+      `.returnsRow({ versionVigenteId: 'pg/text@1' }).build());
       const versionId = rule?.versionVigenteId;
       if (!versionId) throw new Error('Regla no encontrada.');
       const table = this.prisma.sql.public.versiones_regla;

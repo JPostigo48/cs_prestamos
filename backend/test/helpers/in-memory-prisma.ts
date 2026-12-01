@@ -114,6 +114,28 @@ export function inMemoryPrisma(initial: Record<string, Row[]> = {}) {
       if (plan.text?.includes('pg_catalog.pg_class'))
         return [{ metadata: JSON.stringify(completeLoanSchema()) }];
       calls.push(plan);
+      if (plan.text?.includes('FROM public.reglas_uso WHERE id =') &&
+          plan.text.includes('FOR NO KEY UPDATE'))
+        return (tables.reglas_uso ?? []).filter(row => row.id === plan.values?.[0])
+          .map(row => ({ versionVigenteId: row.versionVigenteId }));
+      // Dobles de las relecturas del scope, no simulación de bloqueo concurrente.
+      if (plan.text?.includes('jsonb_array_elements_text') &&
+          (plan.text.includes('FROM public.') || plan.text.includes('JOIN public.'))) {
+        const ids = JSON.parse(String(plan.values?.[0])) as string[];
+        if (plan.text.includes('FROM public.ejemplares e JOIN public.recursos r'))
+          return (tables.ejemplares ?? []).filter(row => ids.includes(row.id)).map(row => ({
+            id: row.id, resourceId: row.recursoId,
+            categoryId: (tables.recursos ?? []).find(r => r.id === row.recursoId)?.categoriaId,
+          })).filter(row => row.categoryId).sort((a, b) => a.id.localeCompare(b.id));
+        const table = (['usuarios', 'categorias_recurso', 'recursos', 'ejemplares'] as const)
+          .find(name => plan.text!.includes(`FROM public.${name}`));
+        if (table) return (tables[table] ?? []).filter(row => ids.includes(row.id))
+          .map(row => ({ id: row.id, ...(table === 'recursos' && plan.text!.includes('"categoriaId"')
+            ? { categoryId: row.categoriaId } : {}),
+            ...(table === 'ejemplares' && plan.text!.includes('"recursoId"')
+              ? { resourceId: row.recursoId } : {}) }))
+          .sort((a, b) => a.id.localeCompare(b.id));
+      }
       // Semantic double of the registration snapshot, NOT a PostgreSQL executor.
       if (plan.text?.includes('WITH criteria AS')) {
         const [status, institutionalId, limit, offset] = plan.values as [

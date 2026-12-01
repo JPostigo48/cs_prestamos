@@ -6,6 +6,7 @@ import {
   projectPublicPolicy,
 } from '../../../domain/public-terms-policy.js';
 import { committedDeadlineTransaction, PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { lockLoanPolicyWriter } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import type {
   TermsAcceptance,
   TermsVersion,
@@ -139,6 +140,7 @@ export class PrismaTermsRepository implements TermsRepository {
   }
   async createVersion(data: CreateTermsVersionData): Promise<TermsVersion> {
     const write = async (tx: NonNullable<typeof this.transactionRuntime>) => {
+      await lockLoanPolicyWriter(this.prisma, tx);
       const table = this.prisma.sql.public.versiones_terminos;
       const rows = await tx.query(table
         .insert([

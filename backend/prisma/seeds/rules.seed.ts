@@ -219,8 +219,13 @@ export async function seedRules(
   const sql = client.sql.public;
   // La simulación reutiliza las mismas comprobaciones, pero nunca construye SQL mutante.
   let virtualCategory = 0;
-  return client.transaction(async (tx) =>
-    seedRulesInTransaction(
+  return client.transaction(async (tx) => {
+    if (!options.dryRun) {
+      // Exclusión de publicación al inicio; no se hace upgrade tras DML.
+      await tx.query(client.raw.sql`SELECT pg_advisory_xact_lock_shared(731025, 1)`.returnsRow({}).build());
+      await tx.query(client.raw.sql`LOCK TABLE public.reglas_uso, public.versiones_regla, public.versiones_terminos IN SHARE ROW EXCLUSIVE MODE`.returnsRow({}).build());
+    }
+    return seedRulesInTransaction(
       {
         categories: async () =>
           tx.query(
@@ -307,6 +312,6 @@ export async function seedRules(
         },
       },
       termsContent,
-    ),
-  );
+    );
+  });
 }

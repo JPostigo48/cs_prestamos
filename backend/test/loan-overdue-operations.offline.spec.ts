@@ -7,6 +7,7 @@ import {
   overdueInstant,
 } from './helpers/overdue-fixture.js';
 import { LoanOverdueSynchronizer } from '../src/modules/loans/infrastructure/loan-overdue-synchronizer.js';
+import { lockCirculationScope } from '../src/modules/loans/infrastructure/integration/loan-operation-scope.js';
 import * as configuration from '../src/modules/loans/infrastructure/integration/capture-loan-configuration.js';
 import { UsersLoanEligibilityAdapter } from '../src/modules/loans/infrastructure/integration/users-loan-eligibility.adapter.js';
 import type { GetUserLoanEligibilityUseCase } from '../src/modules/users/application/use-cases/get-user-loan-eligibility.use-case.js';
@@ -27,6 +28,48 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
     enforceSingleOpenOperation,
     requestedAt: new Date(overdueNow.getTime() + 3_600_000),
     loanDurationHours: 8,
+  });
+
+  it('B vencida descubierta bajo A se procesa en otra transacción antes de reservar A', async () => {
+    const { db, reservations } = overdueFixture();
+    db.rows('prestamos')[0]!.fechaFin = overdueInstant(new Date(overdueNow.getTime() + overdueDay));
+    db.rows('usuarios').push({ id: 'other-user', confianza: '80.00', vinculacionVigente: true, tipoUsuario: 'DOCENTE' });
+    db.rows('reservas').push({
+      ...db.rows('reservas')[0]!, id: 'expired-b', usuarioId: 'other-user',
+      ejemplarId: 'new-copy', fechaLimiteRecogida: overdueInstant(new Date(overdueNow.getTime() - 1)),
+    });
+    db.rows('ejemplares')[2]!.estado = 'RESERVADO';
+    vi.spyOn(configuration, 'captureLoanConfiguration').mockResolvedValue({
+      policy: { effectiveDurationHours: 8 }, accessories: [],
+    } as never);
+    // La planificación anterior a A no vio a B; la relectura bajo scope sí.
+    vi.spyOn(reservations as any, 'expireForCopy').mockResolvedValueOnce(undefined);
+    const created = await reservations.create(createData());
+    expect(created.copyId).toBe('new-copy');
+    expect(db.rows('reservas').find(r => r.id === 'expired-b')!.estado).toBe('VENCIDA');
+    expect(db.rows('ejemplares')[2]!.estado).toBe('RESERVADO');
+    expect(db.rows('incumplimientos').filter(r => r.reservaId === 'expired-b')).toHaveLength(1);
+  });
+
+  it('colisión por ejemplar y cupo de estudiante preservan la primera reserva', async () => {
+    const { db, reservations } = overdueFixture('ESTUDIANTE');
+    db.rows('prestamos')[0]!.estado = 'FINALIZADO';
+    db.rows('reservas')[0]!.estado = 'CANCELADA';
+    db.rows('ejemplares')[1]!.estado = 'DISPONIBLE';
+    vi.spyOn(configuration, 'captureLoanConfiguration').mockResolvedValue({
+      policy: { effectiveDurationHours: 8 }, accessories: [],
+    } as never);
+    const first = await reservations.create(createData());
+    await expect(reservations.create({ ...createData(), copyId: 'reserved-copy' }))
+      .rejects.toBeInstanceOf(ConflictException);
+    db.rows('usuarios').push({ id: 'second', tipoUsuario: 'DOCENTE', vinculacionVigente: true, confianza: '80.00' });
+    db.rows('aceptaciones_terminos').push({
+      id: 'second-acceptance', usuarioId: 'second',
+      versionTerminosId: db.rows('versiones_terminos')[0]!.id,
+    });
+    await expect(reservations.create({ ...createData(), userId: 'second' }))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(db.rows('reservas').filter(r => r.estado === 'CONFIRMADA').map(r => r.id)).toEqual([first.id]);
   });
 
   function manyLoans(db: ReturnType<typeof overdueFixture>['db'], total = 102) {
@@ -385,6 +428,7 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
     const recheck = () =>
       prisma.client.transaction(async (tx) => {
         await synchronizer.lockUser(tx, 'user');
+        await lockCirculationScope(prisma, tx, 'user');
         return synchronizer.recheckLocked(tx, 'user');
       });
     expect(await recheck()).toBeInstanceOf(ServiceUnavailableException);

@@ -174,6 +174,7 @@ describe('planificación focal de mora sin conexión', () => {
     const actor = { userId: 'user', accountId: 'account' };
     const source = '123e4567-e89b-42d3-a456-426614174098';
     const target = 'category';
+    db.rows('categorias_recurso').push({ ...db.rows('categorias_recurso')[0]!, id: source });
     db.rows('recursos')[0]!.categoriaId = source;
     db.rows('usuarios')[0]!.confianza = '0.00';
     await expect(synchronizer.reconcileScopedRestriction('reservation'))

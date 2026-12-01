@@ -123,7 +123,18 @@ function fixture(
         if (unavailableMetadata) throw new Error('metadata denied');
         return [{ metadata: JSON.stringify(metadata) }];
       }
-      if (text.includes('LOCK TABLE')) return [];
+      if (text.includes('LOCK TABLE') || text.includes('pg_advisory_xact_lock')) return [];
+      if (text.includes('jsonb_array_elements_text')) {
+        const argument = ast.parts.find((part: Node) => part?.kind === 'param-ref');
+        const ids = JSON.parse(String(argument?.value)) as string[];
+        const table = (['categorias_recurso', 'recursos', 'ejemplares'] as const)
+          .find(name => text.includes(`FROM public.${name}`));
+        if (table) return rows[table]!.filter(row => ids.includes(row.id))
+          .map(row => ({ id: row.id, ...(table === 'recursos' && text.includes('"categoriaId"')
+            ? { categoryId: row.categoriaId } : {}),
+          ...(table === 'ejemplares' && text.includes('"recursoId"')
+            ? { resourceId: row.recursoId } : {}) }));
+      }
       throw new Error('Unsupported raw query');
     }
     if (ast.kind === 'select') {
@@ -186,7 +197,8 @@ function fixture(
         ]),
       );
       try {
-        return await work(runtime);
+        // Cada transacción tiene identidad propia: los locks se memoizan por runtime.
+        return await work({ query });
       } catch (error) {
         rows = previous;
         throw error;
@@ -487,21 +499,24 @@ describe('inventory schema compatibility / native SQL / no database', () => {
     async (columns) => {
       const f = fixture(columns);
       const before = structuredClone(f.rows('ejemplares'));
-      await f.repository.audited(actor, 'DESCRIPTION', async (r) => {
-        await r.updateCategory(categoryId, {
+      // Cada endpoint publica un ámbito propio: no ampliar locks tras adquirir padres.
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.updateCategory(categoryId, {
           nombre: 'Renamed category',
           descripcion: 'Description',
-        });
-        await r.updateResource(resourceId, {
+        }));
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.updateResource(resourceId, {
           nombre: 'Renamed resource',
           descripcion: 'Description',
-        });
-        await r.updateManagedCopy(copyId, { codigoInventario: 'RENAMED' });
-        await r.createObservation({
+        }));
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.updateManagedCopy(copyId, { codigoInventario: 'RENAMED' }));
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.createObservation({
           ejemplarId: copyId,
           descripcion: 'Observation',
-        });
-      });
+        }));
       expect(
         f.rows('ejemplares').map((r) => ({
           estado: r.estado,
@@ -516,7 +531,7 @@ describe('inventory schema compatibility / native SQL / no database', () => {
         })),
       );
       expect(f.rows('ejemplares')[0]!.codigoInventario).toBe('RENAMED');
-      expect(f.rows('auditorias_usuario')).toHaveLength(1);
+      expect(f.rows('auditorias_usuario')).toHaveLength(4);
     },
   );
 

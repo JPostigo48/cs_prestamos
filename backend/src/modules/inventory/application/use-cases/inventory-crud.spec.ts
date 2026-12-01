@@ -44,8 +44,8 @@ const setup = (extra = {}) => {
   return {
     db,
     service,
-    write: <T>(work: (service: InventoryService) => Promise<T>) =>
-      service.mutate(actor, 'INVENTARIO_TEST', work),
+    write: <T>(work: (service: InventoryService) => Promise<T>, action = 'INVENTARIO_TEST') =>
+      service.mutate(actor, action, work),
   };
 };
 
@@ -95,12 +95,12 @@ describe('Inventory CRUD without database', () => {
       nombre: 'Laptop nueva',
     });
     expect((await service.listResources()).total).toBe(2);
-    await expect(write((s) => s.deleteCategory(category.id))).rejects.toThrow(
+    await expect(write((s) => s.deleteCategory(category.id), 'INVENTARIO_CATEGORIA_ELIMINADA')).rejects.toThrow(
       ConflictException,
     );
     await write((s) => s.deleteResource(resource.id));
     // Aun vacía, las auditorías de creación/edición deben conservarse.
-    await expect(write((s) => s.deleteCategory(category.id))).rejects.toThrow(
+    await expect(write((s) => s.deleteCategory(category.id), 'INVENTARIO_CATEGORIA_ELIMINADA')).rejects.toThrow(
       ConflictException,
     );
     await write((s) => s.updateCategory(category.id, { activo: false }));
