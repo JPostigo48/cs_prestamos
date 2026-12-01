@@ -1,8 +1,10 @@
 # Vencimiento de reservas e inasistencia leve
 
+> **Nota de vigencia v0.2.5:** las secciones siguientes conservan el corte histórico de implementación y preflight del 04/11/2026. Las afirmaciones sobre revisión cada 60 segundos, barridos en listados y números de pruebas/OpenAPI de aquel corte no describen el scheduler actual. Hoy [un único scheduler por heap](performance-v025.md) reconstruye plazos antes de abrir HTTP, revalida por ID y reconcilia operaciones focales; el [listado paginado](../../backend/src/modules/loans/infrastructure/persistence/prisma/prisma-reservation.repository.ts) no barre vencimientos. Los plazos persistidos y la sanción histórica explicados aquí se conservan. La [matriz v0.2.5](../development/performance-v025-verification.md) distingue evidencia actual de histórica.
+
 ## Semántica
 
-El backend usa el reloj real del equipo que lo aloja. El [servicio](../../backend/src/modules/loans/infrastructure/reservation-expiry.service.ts:14) revisa al iniciar y cada 60 segundos; las consultas y operaciones existentes también solicitan vencimiento. No hay reloj de desarrollo ni modificación del reloj del equipo. Puede haber desfase hasta la siguiente revisión y requiere backend en ejecución.
+El backend usa el reloj real del equipo que lo aloja. En v0.2.5 el [scheduler](../../backend/src/modules/loans/infrastructure/deadline-scheduler.service.ts:42) reconstruye plazos al iniciar y programa el siguiente por heap; las operaciones focales también pueden reconciliar vencimientos, pero los listados no ejecutan barrido. El [servicio anterior](../../backend/src/modules/loans/infrastructure/reservation-expiry.service.ts:6) queda como procesador manual heredado para pruebas: **no** programa un ciclo cada 60 segundos. No hay reloj de desarrollo ni modificación del reloj del equipo. Requiere backend en ejecución; no prometer resolución exacta al milisegundo si el proceso está detenido o hay contención.
 
 El [repositorio](../../backend/src/modules/loans/infrastructure/persistence/prisma/prisma-reservation.repository.ts:466) procesa únicamente CONFIRMADA con plazo persistido estrictamente anterior al instante evaluado. En el límite aún puede recogerse. Nunca recalcula plazos históricos con settings actuales, elimina físicamente reservas ni sanciona retroactivamente registros que ya estaban VENCIDA.
 
@@ -18,7 +20,7 @@ La [migración aplicada](../../backend/prisma/migrations/app/20261104T1239_reser
 
 ## API e interfaz
 
-Se reutilizan las operaciones de reservas existentes. El listado con estado CONFIRMADA corresponde a activas; sin filtro conserva el historial completo y con VENCIDA permite consultar vencimientos. Creación, listado, detalle y recogida pueden responder 503 si no pueden completar el vencimiento previo. No se añade ruta manual de sanción. El [snapshot público](../../backend/src/modules/loans/presentation/dto/loans-response.dto.ts:17) documenta las referencias opcionales, ausentes en operaciones antiguas.
+Se reutilizan las operaciones de reservas existentes. El listado con estado CONFIRMADA corresponde a activas; sin filtro conserva el historial completo y con VENCIDA permite consultar vencimientos. Creación y recogida pueden responder 503 si falla su reconciliación focal previa; listado y detalle son lecturas sin barrido en v0.2.5 y pueden reflejar estado todavía no procesado. No se añade ruta manual de sanción. El [snapshot público](../../backend/src/modules/loans/presentation/dto/loans-response.dto.ts:17) documenta las referencias opcionales, ausentes en operaciones antiguas.
 
 El [panel](../../frontend/src/modules/loans/components/ReservationsPanel.vue:22) inicia en Activas y ofrece Historial completo y Vencidas, reiniciando paginación al cambiar vista. Tras consultar, actualiza por foco y cada 60 segundos mientras está montado, sin polling global. Las vencidas enlazan al historial personal de sanciones. Se mantiene la protección de reserva propia activa y el nombre «Reservar ejemplar».
 

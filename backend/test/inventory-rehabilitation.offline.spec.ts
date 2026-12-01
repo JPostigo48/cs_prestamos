@@ -374,7 +374,10 @@ describe('rehabilitación con repositorio productivo y transacciones en memoria,
           habilitado: condition !== 'DISABLED',
         });
         const repo = new PrismaReservationRepository(f.prisma);
-        vi.spyOn(repo, 'expire').mockResolvedValue([]);
+        // El doble clona Temporal al construir la fixture; restituir instantes
+        // válidos para la comprobación focalizada por ID.
+        f.db.rows('reservas')[0]!.fechaSolicitada = instant(now.getTime() - 60_000);
+        f.db.rows('reservas')[0]!.fechaLimiteRecogida = instant(now.getTime() + 3_600_000);
         await expect(
           operation === 'create'
             ? repo.create({

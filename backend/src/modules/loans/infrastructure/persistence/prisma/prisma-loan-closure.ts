@@ -681,6 +681,7 @@ export class PrismaLoanClosure {
             .returning('id')
             .build(),
         );
+        this.prisma.recordDeadline?.(tx, 'loan', result.id);
         return result;
       });
     } catch (error) {

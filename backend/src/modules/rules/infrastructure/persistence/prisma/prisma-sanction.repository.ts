@@ -76,6 +76,10 @@ function payload(value: string | null): Record<string, unknown> {
   }
 }
 
+export class RestrictionPolicyConflict extends ConflictException {
+  readonly diagnostic = 'CURRENT_RESTRICTION_POLICY_INDETERMINATE';
+}
+
 @Injectable()
 export class PrismaSanctionRepository implements SanctionRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -602,6 +606,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
         },
         now,
       );
+      this.prisma.recordDeadline?.(tx, 'user', data.userId);
       return (await this.detail(sanction.id, tx))!;
     });
   }
@@ -612,6 +617,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
     userId: string,
     reason: string,
     now: Date,
+    reservationId?: string,
   ) {
     await assertLoanSchema(this.prisma, ['copyPhysicalState'], 'reservations.releaseForSanction', tx);
     await lockLoanInventory(this.prisma, tx);
@@ -621,13 +627,12 @@ export class PrismaSanctionRepository implements SanctionRepository {
       userId,
       now,
     );
-    const candidates = await tx.query(
-      this.prisma.sql.public.reservas
+    let query = this.prisma.sql.public.reservas
         .select('id', 'ejemplarId', 'fechaRecogida')
         .where((r, f) => f.eq(r.usuarioId, userId))
-        .where((r, f) => f.eq(r.estado, 'CONFIRMADA'))
-        .build(),
-    );
+        .where((r, f) => f.eq(r.estado, 'CONFIRMADA'));
+    if (reservationId) query = query.where((r, f) => f.eq(r.id, reservationId));
+    const candidates = await tx.query(query.build());
     const reservations = [];
     const categoryCache = new Map<string, boolean | null>();
     if (!suspended && candidates.length)
@@ -636,16 +641,10 @@ export class PrismaSanctionRepository implements SanctionRepository {
       .filter((r) => r.fechaRecogida === null)
       .sort((a, b) => a.id.localeCompare(b.id))) {
       if (!suspended) {
-        if (
-          (await copyTrustAllowed(
-            this.prisma,
-            tx,
-            userId,
-            candidate.ejemplarId,
-            categoryCache,
-          )) !== false
-        )
-          continue;
+        const allowed = await copyTrustAllowed(this.prisma, tx, userId, candidate.ejemplarId, categoryCache);
+        if (allowed === null && reservationId)
+          throw new RestrictionPolicyConflict('No es posible comprobar la política vigente de la reserva.');
+        if (allowed !== false) continue;
       }
       reservations.push(candidate);
     }
@@ -666,6 +665,8 @@ export class PrismaSanctionRepository implements SanctionRepository {
       ...new Set(reservations.map((r) => r.ejemplarId)),
     ].sort())
       await releaseReservedCopy(this.prisma, tx, copyId);
+    for (const reservation of reservations)
+      this.prisma.recordDeadline?.(tx, 'reservation', reservation.id);
     if (reservations.length)
       await tx.query(
         this.prisma.sql.public.auditorias_usuario
@@ -771,6 +772,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
         now,
       );
       await this.rechain(tx, row.usuarioId, id, now, actor, resolution);
+      this.prisma.recordDeadline?.(tx, 'user', row.usuarioId);
       return (await this.detail(id, tx))!;
     });
   }

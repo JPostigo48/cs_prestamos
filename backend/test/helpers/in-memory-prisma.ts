@@ -319,7 +319,9 @@ export function inMemoryPrisma(initial: Record<string, Row[]> = {}) {
         ]),
       );
       try {
-        return await work(runtime);
+        // Cada transacción entrega un runtime distinto, igual que el driver.
+        // Los locks deduplicados por identidad no deben filtrarse a la próxima tx.
+        return await work({ ...runtime });
       } catch (error) {
         tables = previous;
         throw error;

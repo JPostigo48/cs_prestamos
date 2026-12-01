@@ -38,18 +38,17 @@ describe('automatización de mora local y acotada, sin DB', () => {
     };
   }
 
-  it('ejecuta al iniciar y cada 60s; destruir detiene el temporizador', async () => {
+  it('el procesador heredado no programa trabajo; su ejecución manual respeta el cierre', async () => {
     const { service, synchronizer } = job();
-    service.onApplicationBootstrap();
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(synchronizer.candidates).not.toHaveBeenCalled();
+    await service.synchronize();
     expect(synchronizer.candidates).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(59_999);
-    expect(synchronizer.candidates).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(synchronizer.candidates).toHaveBeenCalledTimes(2);
     service.onModuleDestroy();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(synchronizer.candidates).toHaveBeenCalledTimes(2);
+    await service.synchronize();
+    expect(synchronizer.candidates).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('no solapa invocaciones ni ticks con una unidad en curso', async () => {

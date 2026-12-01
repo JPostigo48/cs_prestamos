@@ -7,11 +7,11 @@ import { LoanRepository } from '../../domain/repositories/loan.repository.js';
 export class ReturnLoanUseCase {
   constructor(private readonly loans: LoanRepository) {}
 
-  execute(input: ReturnLoanInput) {
+  async execute(input: ReturnLoanInput) {
     return this.loans.closeLoan(input);
   }
 
-  closeIncident(input: CloseLoanData) {
+  async closeIncident(input: CloseLoanData) {
     return this.loans.closeLoan(input);
   }
 

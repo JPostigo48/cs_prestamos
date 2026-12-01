@@ -211,6 +211,7 @@ export class PrismaAppealRepository implements AppealRepository {
           'La apelación ya fue resuelta o no existe.',
         );
       if (data.status === 'ACEPTADA') {
+        this.prisma.recordDeadline?.(tx, 'user', appeal.usuarioId);
         const sanctionQuery = this.prisma.sql.public.sanciones.select(
           'id',
           'usuarioId',

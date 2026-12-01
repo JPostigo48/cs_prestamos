@@ -5,6 +5,7 @@ import { InventoryService } from '../../../inventory/application/use-cases/inven
 import { PrismaInventoryRepository } from '../../../inventory/infrastructure/persistence/prisma/prisma-inventory.repository.js';
 import { reservationNoShowPolicy } from '../../../rules/domain/reservation-no-show-policy.js';
 import { lockLoanInventory } from '../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
+import type { OfficialPolicyContext } from './official-policy-context.js';
 
 type Runtime = Pick<ReturnType<PrismaService['client']['runtime']>, 'query'>;
 
@@ -14,23 +15,15 @@ export async function captureLoanConfiguration(
   prisma: PrismaService,
   tx: Runtime,
   copyId: string,
+  policyContext?: OfficialPolicyContext,
 ) {
   const repository = await assertActiveInventory(prisma, tx, copyId);
   const copy = await repository.findCopyById(copyId);
   const resource = await repository.findResourceById(copy.recursoId);
-  // Mantiene coherentes publicación y punteros vigentes hasta confirmar la
-  // reserva. Lecturas concurrentes siguen permitidas; una edición devuelve 409.
-  await tx.query(
-    prisma.client.raw.sql`
-      LOCK TABLE public.reglas_uso, public.versiones_regla,
-        public.versiones_terminos IN SHARE MODE NOWAIT
-    `
-      .returnsRow({})
-      .build(),
-  );
-  const configuration = await repository.getCategoryPolicies(
-    resource.categoriaId,
-  );
+  // assertActiveInventory ya adquirió la guardia de publicación antes de las
+  // filas; repetirla aquí añade SQL sin proteger ningún INSERT adicional.
+  const configuration = policyContext ? await policyContext.category(resource.categoriaId)
+    : await repository.getCategoryPolicies(resource.categoriaId);
   if (!configuration.eligibleForNewOperations)
     throw new ConflictException(
       'La categoría no tiene una política oficial completa y vigente para nuevas operaciones.',

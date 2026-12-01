@@ -248,11 +248,7 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
       new ListUserLoanHistoryUseCase(loans),
       new ListOverdueLoansUseCase(loans),
       {},
-      new PickupReservationUseCase(
-        reservations,
-        { getByUserId: async () => ({ enabled: true }) } as any,
-        { hasAcceptedCurrentVersion: async () => true } as any,
-      ),
+      new PickupReservationUseCase(reservations),
       {},
       {},
       new ListReservationsUseCase(reservations),
@@ -728,9 +724,14 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
         requestedAt: new Date(Date.now() + 60_000),
         loanDurationHours: 8,
       }),
-    ).rejects.toMatchObject({ status: 409 });
+    ).rejects.toMatchObject({ status: 500, message: 'No se pudo confirmar la reserva. Consulta tus reservas antes de volver a intentar.' });
     expect(db.rows('ejemplares')[0]!.estado).toBe('DISPONIBLE');
     spy.mockRestore();
+    db.rows('ejemplares')[0]!.estado = 'RESERVADO';
+    await expect(reservations.create({
+      userId, copyId, enforceSingleOpenOperation: false,
+      requestedAt: new Date(Date.now() + 60_000), loanDurationHours: 8,
+    })).rejects.toMatchObject({ status: 409 });
     db.rows('reservas')[1]!.fechaLimiteRecogida = Temporal.Instant.from(
       new Date(Date.now() + 60000).toISOString(),
     );

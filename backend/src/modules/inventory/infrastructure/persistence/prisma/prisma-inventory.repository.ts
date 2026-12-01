@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Temporal } from 'temporal-polyfill';
 import type { AuditActor } from '../../../../../shared/application/audit-actor.js';
-import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { committedDeadlineTransaction, PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
 import {
   SchemaCapabilityUnavailableException,
   type KnownSchemaCapabilities,
@@ -254,7 +254,7 @@ export class PrismaInventoryRepository extends InventoryRepository {
     work: (repository: InventoryRepository) => Promise<T>,
   ): Promise<T> {
     try {
-      return await this.prisma.client.transaction(async (tx) => {
+      return await committedDeadlineTransaction(this.prisma, async (tx) => {
         await lockLoanInventory(this.prisma, tx);
         const scoped = new PrismaInventoryRepository(this.prisma);
         scoped.transactionRuntime = tx;
@@ -295,7 +295,7 @@ export class PrismaInventoryRepository extends InventoryRepository {
   ): Promise<T> {
     return this.transactionRuntime
       ? work(this.transactionRuntime)
-      : this.prisma.client.transaction(async (tx) => {
+      : committedDeadlineTransaction(this.prisma, async (tx) => {
           await lockLoanInventory(this.prisma, tx);
           return work(tx);
         });
@@ -688,9 +688,11 @@ export class PrismaInventoryRepository extends InventoryRepository {
     const rules = await runtime.query(
       sql.reglas_uso.select('versionVigenteId').build(),
     );
-    const versions = await runtime.query(
-      sql.versiones_regla.select('id', 'estado').build(),
-    );
+    const versions = rules.length ? await runtime.query(
+      sql.versiones_regla.select('id', 'estado')
+        .where((r, f) => f.in(r.id, rules.map((rule) => rule.versionVigenteId).filter((id): id is string => id !== null)))
+        .build(),
+    ) : [];
     const active = new Set(
       versions
         .filter(
@@ -929,7 +931,14 @@ export class PrismaInventoryRepository extends InventoryRepository {
         'inventory.activateResource',
         async (runtime) => {
           const scoped = this.forTransaction(runtime);
-          return scoped.writeResource(resourceId, data);
+          const previous = data.categoriaId === undefined ? null : (await runtime.query(
+            this.prisma.sql.public.recursos.select('categoriaId')
+              .where((r, f) => f.eq(r.id, resourceId)).limit(1).build(),
+          ))[0];
+          const updated = await scoped.writeResource(resourceId, data);
+          if (previous && updated && previous.categoriaId !== data.categoriaId)
+            this.prisma.recordDeadline?.(runtime, 'resource', resourceId);
+          return updated;
         },
       );
     }

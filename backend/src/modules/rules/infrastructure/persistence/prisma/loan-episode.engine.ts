@@ -293,6 +293,10 @@ export class LoanEpisodeEngine {
         `Episodio de préstamo ${data.loanId}`,
         at,
       );
+    if (result.adjustmentIds.length) {
+      this.prisma.recordDeadline?.(tx, 'loan', data.loanId);
+      this.prisma.recordDeadline?.(tx, 'user', data.userId);
+    }
     return result;
   }
 

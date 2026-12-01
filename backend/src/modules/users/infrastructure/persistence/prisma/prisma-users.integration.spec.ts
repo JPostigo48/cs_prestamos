@@ -98,6 +98,6 @@ describe('Users persistence (PostgreSQL)', () => {
     if (userId) {
       await prisma.client.runtime().query(prisma.sql.public.usuarios.delete().where((row, fns) => fns.eq(row.id, userId)).returning('id').build());
     }
-    await prisma?.onModuleDestroy();
+    await prisma?.onApplicationShutdown();
   });
 });

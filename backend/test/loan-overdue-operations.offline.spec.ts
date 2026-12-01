@@ -115,24 +115,23 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
     },
   );
 
-  it('sincroniza antes de consultar elegibilidad externa, aunque ésta rechace temprano', async () => {
+  it('el adaptador no sincroniza mora: la autorización transaccional la confirma', async () => {
     const { db, synchronizer } = overdueFixture();
     const execute = vi.fn(async () => {
-      expect(db.rows('ajustes_incumplimiento')).toHaveLength(3);
+      expect(db.rows('ajustes_incumplimiento')).toHaveLength(0);
       return { enabled: false } as never;
     });
     const adapter = new UsersLoanEligibilityAdapter(
       { execute } as unknown as GetUserLoanEligibilityUseCase,
-      synchronizer,
     );
     expect(await adapter.getByUserId('user')).toEqual({ enabled: false });
-    expect(db.rows('reservas')[0]!.estado).toBe('CANCELADA');
+    expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
   });
 
   it.each(['create', 'pickup', 'expiry'] as const)(
     'carrera lógica: mora aparece entre fases de %s; confirma consecuencias antes de denegar',
     async (operation) => {
-      const { db, reservations, synchronizer } = overdueFixture();
+      const { db, reservations } = overdueFixture();
       const due = db.rows('prestamos')[0]!.fechaFin;
       db.rows('prestamos')[0]!.fechaFin = overdueInstant(
         new Date(overdueNow.getTime() + overdueDay),
@@ -141,17 +140,17 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
         db.rows('reservas')[0]!.fechaLimiteRecogida = overdueInstant(
           new Date(overdueNow.getTime() - 1),
         );
-      const original = synchronizer.synchronizeUser.bind(synchronizer);
+      const original = LoanOverdueSynchronizer.prototype.recheckLocked;
       let crossed = false;
       vi.spyOn(
         LoanOverdueSynchronizer.prototype,
-        'synchronizeUser',
-      ).mockImplementation(async (userId) => {
-        await original(userId);
+        'recheckLocked',
+      ).mockImplementation(async function (this: LoanOverdueSynchronizer, tx, userId) {
         if (!crossed) {
           db.rows('prestamos')[0]!.fechaFin = due;
           crossed = true;
         }
+        return original.call(this, tx, userId);
       });
       if (operation === 'expiry') {
         expect(await reservations.expire(overdueNow)).toEqual([]);
@@ -282,7 +281,7 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
       if (
         plan.table === 'usuarios' &&
         plan.operation === 'update' &&
-        ++userWrites === 2
+        ++userWrites === 1
       )
         vi.setSystemTime(new Date(overdueNow.getTime() + 120_000));
       return query(plan);
@@ -400,23 +399,23 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
   it.each(['create', 'pickup'] as const)(
     '>100 vencen entre fases de %s: se confirma progreso sin reservar ni entregar',
     async (operation) => {
-      const { db, reservations, synchronizer } = overdueFixture();
+      const { db, reservations } = overdueFixture();
       const due = db.rows('prestamos')[0]!.fechaFin;
       db.rows('prestamos')[0]!.fechaFin = overdueInstant(
         new Date(overdueNow.getTime() + overdueDay),
       );
-      const original = synchronizer.synchronizeUser.bind(synchronizer);
+      const original = LoanOverdueSynchronizer.prototype.recheckLocked;
       let crossed = false;
       vi.spyOn(
         LoanOverdueSynchronizer.prototype,
-        'synchronizeUser',
-      ).mockImplementation(async (userId) => {
-        await original(userId);
+        'recheckLocked',
+      ).mockImplementation(async function (this: LoanOverdueSynchronizer, tx, userId) {
         if (!crossed) {
           db.rows('prestamos')[0]!.fechaFin = due;
           manyLoans(db);
           crossed = true;
         }
+        return original.call(this, tx, userId);
       });
       await expect(
         operation === 'create'
@@ -495,22 +494,22 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
   );
 
   it('denegar simultaneidad del estudiante también confirma ajustes históricos de la segunda fase', async () => {
-    const { db, reservations, synchronizer } = overdueFixture('ESTUDIANTE');
+    const { db, reservations } = overdueFixture('ESTUDIANTE');
     db.rows('prestamos')[0]!.fechaInicio = overdueInstant(
       new Date(overdueNow.getTime() - 101 * overdueDay),
     );
     db.rows('prestamos')[0]!.fechaFin = overdueInstant(
       new Date(overdueNow.getTime() + overdueDay),
     );
-    const original = synchronizer.synchronizeUser.bind(synchronizer);
+    const original = LoanOverdueSynchronizer.prototype.recheckLocked;
     vi.spyOn(
       LoanOverdueSynchronizer.prototype,
-      'synchronizeUser',
-    ).mockImplementation(async (userId) => {
-      await original(userId);
+      'recheckLocked',
+    ).mockImplementation(async function (this: LoanOverdueSynchronizer, tx, userId) {
       db.rows('prestamos')[0]!.fechaFin = overdueInstant(
         new Date(overdueNow.getTime() - 100 * overdueDay),
       );
+      return original.call(this, tx, userId);
     });
     await expect(reservations.create(createData(false))).rejects.toBeInstanceOf(
       ConflictException,
@@ -518,5 +517,101 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
     expect(db.rows('ajustes_incumplimiento')).toHaveLength(3);
     expect(db.rows('usuarios')[0]!.confianza).toBe('60.00');
     expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
+  });
+
+  it.each(['ESTUDIANTE', 'DOCENTE'])(
+    'procesa B vencida sobre el ejemplar solicitado antes de autorizar A %s, sin sancionar A',
+    async (type) => {
+      const { db, reservations } = overdueFixture(type);
+      db.rows('usuarios').push({ ...db.rows('usuarios')[0]!, id: 'b' });
+      db.rows('prestamos')[0]!.usuarioId = 'b';
+      db.rows('reservas')[0]!.usuarioId = 'b';
+      db.rows('reservas')[0]!.fechaLimiteRecogida = overdueInstant(
+        new Date(overdueNow.getTime() - 1),
+      );
+      vi.spyOn(configuration, 'captureLoanConfiguration').mockResolvedValue({
+        policy: { effectiveDurationHours: 8 }, accessories: [],
+      } as never);
+      const created = await reservations.create({
+        userId: 'user', copyId: 'reserved-copy',
+        requestedAt: new Date(overdueNow.getTime() + 3_600_000),
+      });
+      expect(created.userId).toBe('user');
+      expect(db.rows('reservas')[0]!.estado).toBe('CANCELADA');
+      expect(db.rows('incumplimientos').every((r) => r.usuarioId !== 'user')).toBe(true);
+      expect(db.rows('ajustes_incumplimiento')).toHaveLength(3);
+      expect(db.rows('reservas').some((r) => r.estado === 'VENCIDA')).toBe(false);
+    },
+  );
+
+  it('una B no vencida no reevalúa a su titular ni libera su ejemplar', async () => {
+    const { db, reservations } = overdueFixture();
+    db.rows('usuarios').push({ ...db.rows('usuarios')[0]!, id: 'b' });
+    db.rows('prestamos')[0]!.usuarioId = 'b';
+    db.rows('reservas')[0]!.usuarioId = 'b';
+    await expect(reservations.create({
+      userId: 'user', copyId: 'reserved-copy',
+      requestedAt: new Date(overdueNow.getTime() + 3_600_000),
+    })).rejects.toBeInstanceOf(ConflictException);
+    expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
+    expect(db.rows('ajustes_incumplimiento')).toHaveLength(0);
+  });
+
+  it('el procesador por ID distingue el límite exacto de +1 ms sin barrer reservas ajenas', async () => {
+    const { db, reservations } = overdueFixture();
+    db.rows('prestamos')[0]!.fechaFin = overdueInstant(
+      new Date(overdueNow.getTime() + overdueDay),
+    );
+    const deadline = overdueNow;
+    db.rows('reservas')[0]!.fechaLimiteRecogida = overdueInstant(deadline);
+    expect(await reservations.expireById('reservation', deadline)).toBeNull();
+    expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
+    const result = await reservations.expireById('reservation', new Date(deadline.getTime() + 1));
+    expect(result?.status).toBe('VENCIDA');
+    expect(db.rows('incumplimientos').filter((r) => r.reservaId === 'reservation')).toHaveLength(1);
+    expect(db.calls.filter((p) => p.table === 'reservas' && p.operation === 'select' && p.limit === 100)).toHaveLength(0);
+    expect(await reservations.expireById('reservation', new Date(deadline.getTime() + 2))).toBeNull();
+  });
+
+  it('detalle y listado amplios no escriben, y el titular sin vencidas no inicia transacción de reservas', async () => {
+    const { db, reservations } = overdueFixture();
+    db.rows('prestamos')[0]!.fechaFin = overdueInstant(
+      new Date(overdueNow.getTime() + overdueDay),
+    );
+    db.rows('reservas')[0]!.fechaLimiteRecogida = overdueInstant(
+      new Date(overdueNow.getTime() - 1),
+    );
+    const detailStart = db.calls.length;
+    expect((await reservations.findById('reservation'))?.status).toBe('CONFIRMADA');
+    expect(db.calls.slice(detailStart).filter((p) => p.operation === 'select')).toHaveLength(2);
+    const listStart = db.calls.length;
+    expect((await reservations.findMany({ page: 1, limit: 10 })).items[0]?.status).toBe('CONFIRMADA');
+    expect(db.calls.slice(listStart).filter((p) => p.operation === 'select')).toHaveLength(3);
+    expect(db.calls.filter((p) => p.operation === 'update' || p.operation === 'insert')).toHaveLength(0);
+    expect(db.calls.filter((p) => p.table === 'reservas' && p.limit === 100)).toHaveLength(0);
+    db.rows('reservas')[0]!.fechaLimiteRecogida = overdueInstant(
+      new Date(overdueNow.getTime() + 60_000),
+    );
+    const before = db.calls.length;
+    expect(await reservations.hasOpenReservationOrLoan('user')).toBe(true);
+    expect(db.calls.slice(before).filter((p) => p.operation === 'update' || p.operation === 'insert')).toHaveLength(0);
+  });
+
+  it('cancelar una reserva ajena no altera su estado; vencida propia confirma no-show antes del 409', async () => {
+    const { db, reservations } = overdueFixture();
+    db.rows('prestamos')[0]!.fechaFin = overdueInstant(
+      new Date(overdueNow.getTime() + overdueDay),
+    );
+    db.rows('reservas')[0]!.fechaLimiteRecogida = overdueInstant(
+      new Date(overdueNow.getTime() - 1),
+    );
+    await expect(reservations.cancel({ reservationId: 'reservation', userId: 'other', cancelledAt: overdueNow }))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
+    await expect(reservations.cancel({ reservationId: 'reservation', userId: 'user', cancelledAt: overdueNow }))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(db.rows('reservas')[0]!.estado).toBe('VENCIDA');
+    expect(db.rows('incumplimientos').filter((r) => r.reservaId === 'reservation')).toHaveLength(1);
+    expect(db.rows('ejemplares')[1]!.estado).toBe('DISPONIBLE');
   });
 });

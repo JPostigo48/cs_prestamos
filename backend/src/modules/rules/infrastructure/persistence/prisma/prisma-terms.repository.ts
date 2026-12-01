@@ -5,7 +5,7 @@ import {
   termsPolicyManifest,
   projectPublicPolicy,
 } from '../../../domain/public-terms-policy.js';
-import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { committedDeadlineTransaction, PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
 import type {
   TermsAcceptance,
   TermsVersion,
@@ -42,6 +42,8 @@ export class PrismaTermsRepository implements TermsRepository {
       'createdAt',
     );
     if (versionId) query = query.where((r, f) => f.eq(r.id, versionId));
+    else query = query.orderBy((r) => r.numero, { direction: 'desc' })
+      .orderBy((r) => r.id, { direction: 'asc' }).limit(1);
     const rows = await this.runtime().query(query.build());
     // El contrato no tiene fechas de vigencia programada: mayor número publicado,
     // igual que elegibilidad. Desempate estable, incluso ante datos inválidos antiguos.
@@ -93,6 +95,37 @@ export class PrismaTermsRepository implements TermsRepository {
     };
   }
 
+  /** Una lectura de publicaciones y una de versiones para una página histórica. */
+  async readPublicVersions(ids: readonly string[]): Promise<Map<string, PublicTerms | null>> {
+    const result = new Map<string, PublicTerms | null>();
+    if (!ids.length) return result;
+    const sql = this.prisma.sql.public;
+    const rows = await this.runtime().query(sql.versiones_terminos
+      .select('id', 'numero', 'titulo', 'contenido', 'createdAt')
+      .where((r, f) => f.in(r.id, [...new Set(ids)])).build());
+    const manifests = rows.map((row) => ({ row, manifest: termsPolicyManifest(this.mapVersion(row)) }));
+    const versionIds = [...new Set(manifests.flatMap(({ manifest }) => manifest?.ids ?? []))];
+    const versions = versionIds.length ? await this.runtime().query(sql.versiones_regla
+      .select('id', 'reglaId', 'numero', 'titulo', 'descripcion', 'penalizacionPorcentual',
+        'consecuencia', 'tipoSuspension', 'diasSuspension')
+      .where((r, f) => f.in(r.id, versionIds)).build()) : [];
+    const byId = new Map(versions.map((version) => [version.id, version]));
+    for (const { row, manifest } of manifests) {
+      const policies = manifest?.ids.flatMap((id) => {
+        const version = byId.get(id);
+        const policy = version && projectPublicPolicy(version, manifest.legacy);
+        return policy ? [policy] : [];
+      }) ?? [];
+      result.set(row.id, {
+        ...this.mapVersion(row),
+        publishedAt: row.createdAt ? new Date(row.createdAt.epochMilliseconds).toISOString() : null,
+        policiesStatus: !manifest ? 'UNAVAILABLE' : policies.length === manifest.ids.length ? 'COMPLETE' : 'INCOMPLETE',
+        policies,
+      });
+    }
+    return result;
+  }
+
   private runtime() {
     return this.transactionRuntime ?? this.prisma.client.runtime();
   }
@@ -105,8 +138,9 @@ export class PrismaTermsRepository implements TermsRepository {
     };
   }
   async createVersion(data: CreateTermsVersionData): Promise<TermsVersion> {
-    const rows = await this.runtime().query(
-      this.prisma.sql.public.versiones_terminos
+    const write = async (tx: NonNullable<typeof this.transactionRuntime>) => {
+      const table = this.prisma.sql.public.versiones_terminos;
+      const rows = await tx.query(table
         .insert([
           {
             numero: data.number,
@@ -116,8 +150,14 @@ export class PrismaTermsRepository implements TermsRepository {
         ])
         .returning('id', 'numero', 'titulo', 'contenido')
         .build(),
-    );
-    return this.mapVersion(rows[0]);
+      );
+      const publication = this.mapVersion(rows[0]);
+      this.prisma.recordDeadline?.(tx, 'history', publication.id);
+      const latest = await tx.query(table.select('id').orderBy((r) => r.numero, { direction: 'desc' }).limit(1).build());
+      if (latest[0]?.id === publication.id) this.prisma.recordDeadline?.(tx, 'policy', 'current');
+      return publication;
+    };
+    return this.transactionRuntime ? write(this.transactionRuntime) : committedDeadlineTransaction(this.prisma, write);
   }
 
   async findVersionById(versionId: string): Promise<TermsVersion | null> {
@@ -175,17 +215,16 @@ export class PrismaTermsRepository implements TermsRepository {
 
   async hasAcceptedCurrentVersion(userId: string): Promise<boolean> {
     const versions = await this.runtime().query(
-      this.prisma.sql.public.versiones_terminos.select('id', 'numero').build(),
+      this.prisma.sql.public.versiones_terminos.select('id', 'numero')
+        .orderBy((r) => r.numero, { direction: 'desc' })
+        .orderBy((r) => r.id, { direction: 'asc' }).limit(1).build(),
     );
     if (versions.length === 0) return false;
-    const current = versions.reduce((latest: any, version: any) =>
-      !latest || version.numero > latest.numero ? version : latest,
-    );
     const acceptances = await this.runtime().query(
       this.prisma.sql.public.aceptaciones_terminos
         .select('id')
         .where((row, fns) => fns.eq(row.usuarioId, userId))
-        .where((row, fns) => fns.eq(row.versionTerminosId, current.id))
+        .where((row, fns) => fns.eq(row.versionTerminosId, versions[0]!.id))
         .limit(1)
         .build(),
     );

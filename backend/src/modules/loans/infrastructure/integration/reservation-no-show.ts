@@ -9,6 +9,11 @@ import { SuspensionType } from '../../../rules/domain/entities/usage-rule.js';
 
 type Runtime = Pick<ReturnType<PrismaService['client']['runtime']>, 'query'>;
 
+/** Incompatibilidad persistente de un solo ID; conservar el 503 contractual. */
+export class ReservationNoShowHistoricalConflict extends ServiceUnavailableException {
+  constructor(readonly diagnostic: string, message: string) { super(message); }
+}
+
 /** Solo se invoca tras bloquear usuario y reclamar una CONFIRMADA vencida en la tx. */
 export async function registerReservationNoShow(
   prisma: PrismaService,
@@ -25,6 +30,7 @@ export async function registerReservationNoShow(
     prisma.sql.public.incumplimientos
       .select('id', 'usuarioId')
       .where((r, f) => f.eq(r.reservaId, reservation.id))
+      .limit(1)
       .build(),
   );
   if (existing[0]) {
@@ -32,20 +38,27 @@ export async function registerReservationNoShow(
       prisma.sql.public.sanciones
         .select('id')
         .where((r, f) => f.eq(r.incumplimientoId, existing[0]!.id))
+        .limit(1)
         .build(),
     );
     if (existing[0].usuarioId !== reservation.usuarioId || !sanctions[0])
-      throw new ServiceUnavailableException(
+      throw new ReservationNoShowHistoricalConflict('NO_SHOW_ANTECEDENT_INCOMPATIBLE',
         'El antecedente de la reserva requiere revisión.',
       );
     // Incluye sanciones absueltas: nunca regenerarlas ni volver a descontar.
     return;
   }
   const snapshot = reservation.configurationSnapshot as CopyLoanSnapshot | null;
+  const noShow = snapshot?.reservationNoShow;
+  if (noShow && (typeof noShow.termsVersionId !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(noShow.termsVersionId) ||
+    typeof noShow.ruleVersionId !== 'string' || !noShow.ruleVersionId))
+    throw new ReservationNoShowHistoricalConflict('NO_SHOW_REFERENCE_INVALID',
+      'La referencia histórica de inasistencia es inválida.');
   let termsId = snapshot?.reservationNoShow?.termsVersionId;
   if (!termsId) {
     if (!reservation.createdAt)
-      throw new ServiceUnavailableException(
+      throw new ReservationNoShowHistoricalConflict('NO_SHOW_CREATION_MISSING',
         'No se pudo determinar la fecha de creación de la reserva.',
       );
     // Compatibilidad histórica cerrada: publicación a la fecha de creación,
@@ -63,21 +76,22 @@ export async function registerReservationNoShow(
     termsId = terms[0]?.id;
   }
   if (!termsId)
-    throw new ServiceUnavailableException(
+    throw new ReservationNoShowHistoricalConflict('NO_SHOW_PUBLICATION_MISSING',
       'No se pudo determinar la publicación de la reserva.',
     );
   const terms = await new PrismaTermsRepository(prisma)
     .forTransaction(tx)
     .readPublicVersion(termsId);
   if (!terms || terms.policiesStatus !== 'COMPLETE')
-    throw new ServiceUnavailableException(
+    throw new ReservationNoShowHistoricalConflict('NO_SHOW_POLICY_MISSING',
       'La política histórica de la reserva no está disponible.',
     );
   let policy;
   try {
     policy = reservationNoShowPolicy(terms.policies);
-  } catch {
-    throw new ServiceUnavailableException(
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    throw new ReservationNoShowHistoricalConflict('NO_SHOW_RULE_INCOMPATIBLE',
       'La política LEVE de inasistencia no está disponible.',
     );
   }
@@ -85,7 +99,7 @@ export async function registerReservationNoShow(
     snapshot?.reservationNoShow &&
     policy.id !== snapshot.reservationNoShow.ruleVersionId
   )
-    throw new ServiceUnavailableException(
+    throw new ReservationNoShowHistoricalConflict('NO_SHOW_RULE_MISMATCH',
       'La versión de inasistencia no coincide con la reserva.',
     );
   await new PrismaViolationRepository(prisma).createReservationPenalty(

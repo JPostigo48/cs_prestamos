@@ -455,6 +455,8 @@ describe('motor histórico de episodios, offline sin clientes ni DB', () => {
 
   it('acepta referencia reservationNoShow transferida y fallback solo al confirmar reserva con categoría acreditada', async () => {
     const { db, prisma, reference } = setup();
+    const reservationId = '123e4567-e89b-42d3-a456-426614174096';
+    db.rows('reservas')[0]!.id = reservationId;
     const reader = new HistoricalLoanPolicyReader(prisma),
       tx = db.client.runtime() as never;
     const snapshot = {
@@ -462,7 +464,7 @@ describe('motor histórico de episodios, offline sin clientes ni DB', () => {
       policy: { categoryId: reference.categoryId },
     };
     expect(
-      (await reader.read(tx, { snapshot, reservationId: 'reservation' }))
+      (await reader.read(tx, { snapshot, reservationId }))
         .termsVersionId,
     ).toBe(reference.termsVersionId);
     db.rows('reservas')[0]!.configurationSnapshot = snapshot;
@@ -470,7 +472,7 @@ describe('motor histórico de episodios, offline sin clientes ni DB', () => {
       (
         await reader.read(tx, {
           snapshot: { schemaVersion: 1 },
-          reservationId: 'reservation',
+          reservationId,
         })
       ).termsVersionId,
     ).toBe(reference.termsVersionId);
@@ -485,12 +487,12 @@ describe('motor histórico de episodios, offline sin clientes ni DB', () => {
       (
         await reader.read(tx, {
           snapshot: { policy: snapshot.policy },
-          reservationId: 'reservation',
+          reservationId,
         })
       ).termsVersionId,
     ).toBe(reference.termsVersionId);
     await expect(
-      reader.read(tx, { snapshot: {}, reservationId: 'reservation' }),
+      reader.read(tx, { snapshot: {}, reservationId }),
     ).rejects.toMatchObject({ status: 409 });
     await expect(
       reader.read(tx, {

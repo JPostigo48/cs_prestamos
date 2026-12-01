@@ -101,6 +101,6 @@ describe('PrismaInventoryRepository (PostgreSQL)', () => {
     if (categoryId) {
       await repository.deleteCategory(categoryId);
     }
-    await prisma?.onModuleDestroy();
+    await prisma?.onApplicationShutdown();
   });
 });

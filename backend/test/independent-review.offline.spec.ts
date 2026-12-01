@@ -138,16 +138,15 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
   });
 
   it('saldo posterior a sync bajo lock, no el saldo previo, decide la categoría', async () => {
-    const { db, reservations, synchronizer } = setup();
+    const { db, reservations } = setup();
     db.rows('usuarios')[0]!.confianza = '55.00';
     db.rows('recursos')[0]!.categoriaId = electronics;
     db.rows('categorias_recurso').push({ id: electronics, activo: true });
-    const sync = synchronizer.synchronizeUser.bind(synchronizer);
+    const recheck = LoanOverdueSynchronizer.prototype.recheckLocked;
     vi.spyOn(
       LoanOverdueSynchronizer.prototype,
-      'synchronizeUser',
-    ).mockImplementation(async (id) => {
-      await sync(id);
+      'recheckLocked',
+    ).mockImplementation(async function (this: LoanOverdueSynchronizer, tx, id) {
       // Se cruza mora LIBROS después de la fase confirmada; 55 -> 35.
       db.rows('prestamos')[0]!.fechaInicio = instant(
         new Date(now.getTime() - 101 * day),
@@ -155,6 +154,7 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
       db.rows('prestamos')[0]!.fechaFin = instant(
         new Date(now.getTime() - 100 * day),
       );
+      return recheck.call(this, tx, id);
     });
     await expect(reservations.create(createData())).rejects.toBeInstanceOf(
       ConflictException,
@@ -167,24 +167,24 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
   it.each(['create', 'pickup'] as const)(
     'publicación B tras aceptación A deniega %s dentro de protección y conserva mora',
     async (operation) => {
-      const { db, reservations, synchronizer } = setup();
+      const { db, reservations } = setup();
       db.rows('prestamos')[0]!.fechaInicio = instant(
         new Date(now.getTime() - 101 * day),
       );
       db.rows('prestamos')[0]!.fechaFin = instant(
         new Date(now.getTime() - 100 * day),
       );
-      const sync = synchronizer.synchronizeUser.bind(synchronizer);
+      const recheck = LoanOverdueSynchronizer.prototype.recheckLocked;
       vi.spyOn(
         LoanOverdueSynchronizer.prototype,
-        'synchronizeUser',
-      ).mockImplementation(async (id) => {
-        await sync(id);
+        'recheckLocked',
+      ).mockImplementation(async function (this: LoanOverdueSynchronizer, tx, id) {
         db.rows('versiones_terminos').push({
           ...db.rows('versiones_terminos')[0],
           id: 'terms-B',
           numero: 2,
         });
+        return recheck.call(this, tx, id);
       });
       await expect(
         operation === 'create'
@@ -234,6 +234,7 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
             ? reservations.pickup('reservation', now)
             : reservations.cancel({
                 reservationId: 'reservation',
+                userId: 'user',
                 cancelledAt: now,
               }),
         ).rejects.toBeInstanceOf(ConflictException);
@@ -279,6 +280,7 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
         } else
           await reservations.cancel({
             reservationId: 'reservation',
+            userId: 'user',
             cancelledAt: now,
           });
         expect(db.rows('ejemplares')[1]!.estado).toBe(

@@ -5,13 +5,16 @@ import type { Page, ReservationsQuery } from './loan-queries.js';
 export interface CreateReservationData {
   userId: string;
   copyId: string;
-  enforceSingleOpenOperation: boolean;
+  /** Compatibilidad de llamadores antiguos; el repositorio decide desde la fila bloqueada. */
+  enforceSingleOpenOperation?: boolean;
   requestedAt: Date;
-  loanDurationHours: number;
+  /** No reemplaza la duración capturada de la política vigente. */
+  loanDurationHours?: number;
 }
 
 export interface CancelReservationData {
   reservationId: string;
+  userId: string;
   cancelledAt: Date;
   reason?: string;
 }
@@ -27,4 +30,6 @@ export abstract class ReservationRepository {
   ): Promise<{ reservation: Reservation; loan: Loan }>;
   abstract cancel(data: CancelReservationData): Promise<Reservation>;
   abstract expire(at: Date): Promise<Reservation[]>;
+  /** Reconciliación de una sola reserva; no recorre el inventario. */
+  abstract expireById(reservationId: string, at: Date): Promise<Reservation | null>;
 }

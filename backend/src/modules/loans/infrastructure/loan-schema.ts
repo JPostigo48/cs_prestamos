@@ -1,4 +1,4 @@
-import type { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service.js';
+import { committedDeadlineTransaction, type PrismaService } from '../../../shared/infrastructure/prisma/prisma.service.js';
 import {
   SchemaCapabilityUnavailableException,
   type SchemaCapabilityBundle,
@@ -71,7 +71,7 @@ export async function loanSchemaTransaction<T>(
 ): Promise<T> {
   await assertLoanSchema(prisma, bundles, operation);
   try {
-    return await prisma.client.transaction(work);
+    return await committedDeadlineTransaction(prisma, work);
   } catch (error) {
     return prisma.schemaCapabilities.rethrowAfterRollback(error, bundles, operation);
   }

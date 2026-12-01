@@ -1,8 +1,6 @@
 import {
   Injectable,
   Logger,
-  type OnModuleDestroy,
-  type OnApplicationBootstrap,
 } from '@nestjs/common';
 import { LoanOverdueSynchronizer } from './loan-overdue-synchronizer.js';
 import { LoanJobMonitor } from './loan-job-monitor.js';
@@ -12,10 +10,10 @@ export const OVERDUE_BATCH_SIZE = 25;
 export const OVERDUE_MAX_BATCHES = 4;
 
 @Injectable()
-export class LoanOverdueService implements OnApplicationBootstrap, OnModuleDestroy {
+/** Procesador manual heredado; el scheduler central es el único planificador real. */
+export class LoanOverdueService {
   private readonly logger = new Logger(LoanOverdueService.name);
   private readonly monitor = new LoanJobMonitor(this.logger);
-  private timer: ReturnType<typeof setInterval> | null = null;
   private running = false;
   private stopped = false;
   private cursor: string | null = null;
@@ -23,17 +21,8 @@ export class LoanOverdueService implements OnApplicationBootstrap, OnModuleDestr
 
   constructor(private readonly synchronizer: LoanOverdueSynchronizer) {}
 
-  onApplicationBootstrap(): void {
-    this.stopped = false;
-    this.timer = setInterval(() => void this.synchronize(), 60_000);
-    this.timer.unref();
-    void this.synchronize();
-  }
-
   onModuleDestroy(): void {
     this.stopped = true;
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
   }
 
   async synchronize(): Promise<void> {

@@ -201,6 +201,7 @@ export class PrismaViolationRepository implements ViolationRepository {
     await new PrismaSanctionRepository(this.prisma).cancelReservations(
       tx, data.userId, `Incumplimiento ${violation.id}`, registeredAt,
     );
+    this.prisma.recordDeadline?.(tx, 'user', data.userId);
     return violation;
   }
 

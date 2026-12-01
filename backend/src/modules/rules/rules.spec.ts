@@ -103,9 +103,7 @@ describe('Rules use cases', () => {
       }])
       .mockResolvedValueOnce([{ id: 's1' }])
       .mockResolvedValueOnce([{ id: 'audit-1' }])
-      .mockResolvedValueOnce([]) // Barrera reentrante de inventario.
-      .mockResolvedValueOnce([]) // Barrera reentrante de publicación.
-      .mockResolvedValueOnce([{ estado: 'FINALIZADA', fechaInicio: Temporal.Now.instant(), fechaFin: Temporal.Now.instant() }])
+       .mockResolvedValueOnce([{ estado: 'FINALIZADA', fechaInicio: Temporal.Now.instant(), fechaFin: Temporal.Now.instant() }])
       .mockResolvedValueOnce([]); // Sin reservas confirmadas pendientes de cancelación.
     const chain = (value: unknown): any => ({
       where: () => chain(value), limit: () => chain(value),
@@ -131,11 +129,11 @@ describe('Rules use cases', () => {
     });
     expect(result.appliedPenalty).toBe(5);
     expect(prisma.client.transaction).toHaveBeenCalledTimes(1);
-    expect(query).toHaveBeenCalledTimes(11);
+    expect(query).toHaveBeenCalledTimes(9); // Las dos barreras ya están retenidas en esta tx.
     expect(query).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: expect.stringContaining('IN SHARE ROW EXCLUSIVE MODE NOWAIT') }));
     expect(query).toHaveBeenNthCalledWith(2, expect.objectContaining({ text: expect.stringContaining('IN SHARE MODE NOWAIT') }));
     expect(query).toHaveBeenLastCalledWith('reservations-select');
-    expect(query).toHaveBeenNthCalledWith(10, 'sanctions-select');
+    expect(query).toHaveBeenNthCalledWith(8, 'sanctions-select');
     expect(updateUser).toHaveBeenCalledWith({ confianza: '0.00' });
     expect(insertViolation.mock.calls[0][0][0].penalizacionAplicada).toBe('5.00');
     expect(insertSanction.mock.calls[0][0][0]).toMatchObject({
@@ -160,9 +158,7 @@ describe('Rules use cases', () => {
         }])
         .mockResolvedValueOnce([{ id: 's1' }])
         .mockResolvedValueOnce([{ id: 'audit-1' }])
-        .mockResolvedValueOnce([]) // Barrera reentrante de inventario.
-        .mockResolvedValueOnce([]) // Barrera reentrante de publicación.
-        .mockResolvedValueOnce([{ estado: 'ACTIVA', fechaInicio: Temporal.Instant.from(at.toISOString()), fechaFin: Temporal.Instant.from('2026-10-24T12:00:00.000Z') }])
+         .mockResolvedValueOnce([{ estado: 'ACTIVA', fechaInicio: Temporal.Instant.from(at.toISOString()), fechaFin: Temporal.Instant.from('2026-10-24T12:00:00.000Z') }])
         .mockResolvedValueOnce([]);
       const chain = (value: unknown): any => ({
         select: () => chain(value), where: () => chain(value), limit: () => chain(value),
@@ -190,11 +186,11 @@ describe('Rules use cases', () => {
         confianzaAnterior: '80.00',
         confianzaPosterior: '75.00',
       });
-      expect(query).toHaveBeenCalledTimes(12);
+       expect(query).toHaveBeenCalledTimes(10); // Sin locks redundantes.
       expect(query).toHaveBeenNthCalledWith(1, expect.objectContaining({ text: expect.stringContaining('IN SHARE ROW EXCLUSIVE MODE NOWAIT') }));
       expect(query).toHaveBeenNthCalledWith(2, expect.objectContaining({ text: expect.stringContaining('IN SHARE MODE NOWAIT') }));
       expect(query).toHaveBeenLastCalledWith('reservations-select');
-      expect(query).toHaveBeenNthCalledWith(11, 'sanctions-select');
+       expect(query).toHaveBeenNthCalledWith(9, 'sanctions-select');
       expect(insertSanction.mock.calls[0][0][0].fechaInicio.epochMilliseconds).toBe(Date.parse('2026-10-24T12:00:00.000Z'));
       expect(insertSanction.mock.calls[0][0][0].fechaFin.epochMilliseconds).toBe(Date.parse('2026-10-31T12:00:00.000Z'));
     } finally {

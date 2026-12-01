@@ -20,18 +20,13 @@ const reservation = {
 };
 
 describe('Reservation use cases', () => {
-  it('propagates the inventory reason without attempting to create a reservation', async () => {
-    const create = vi.fn();
+  it('propagates the inventory reason from the transactional repository', async () => {
     const unavailableReason = 'La categoría no tiene una política de préstamo completa y vigente.';
-    const useCase = new CreateReservationUseCase(
-      { create } as any,
-      { getByUserId: vi.fn().mockResolvedValue({ enabled: true, institutionalType: 'DOCENTE' }) } as any,
-      { getAvailability: vi.fn().mockResolvedValue({ available: false, unavailableReason }) } as any,
-      { hasAcceptedCurrentVersion: vi.fn().mockResolvedValue(true) } as any,
-    );
+    const create = vi.fn().mockRejectedValue(new ConflictException(unavailableReason));
+    const useCase = new CreateReservationUseCase({ create } as any);
     await expect(useCase.execute({ userId: 'user-1', copyId: 'copy-1', requestedAt }))
       .rejects.toThrow(unavailableReason);
-    expect(create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledOnce();
   });
 
   it('creates a reservation for an available copy', async () => {
@@ -39,16 +34,7 @@ describe('Reservation use cases', () => {
       hasOpenReservationOrLoan: vi.fn().mockResolvedValue(false),
       create: vi.fn().mockResolvedValue(reservation),
     };
-    const useCase = new CreateReservationUseCase(
-      reservations as any,
-      { getByUserId: vi.fn().mockResolvedValue({
-        userId: 'user-1',
-        enabled: true,
-        institutionalType: 'ESTUDIANTE',
-      }) } as any,
-      { getAvailability: vi.fn().mockResolvedValue({ available: true }) } as any,
-      { hasAcceptedCurrentVersion: vi.fn().mockResolvedValue(true) } as any,
-    );
+    const useCase = new CreateReservationUseCase(reservations as any);
 
     await expect(useCase.execute({
       userId: 'user-1',
@@ -58,7 +44,6 @@ describe('Reservation use cases', () => {
     expect(reservations.create).toHaveBeenCalledWith(expect.objectContaining({
       userId: 'user-1',
       copyId: 'copy-1',
-      enforceSingleOpenOperation: true,
       requestedAt: reservation.requestedAt,
     }));
     // El caso de uso no puede imponer un plazo desactualizado al repositorio.
@@ -68,18 +53,9 @@ describe('Reservation use cases', () => {
   it('rejects past reservations and a second open operation for students', async () => {
     const reservations = {
       hasOpenReservationOrLoan: vi.fn().mockResolvedValue(true),
-      create: vi.fn(),
+      create: vi.fn().mockRejectedValue(new ConflictException('El estudiante ya tiene una operación abierta.')),
     };
-    const useCase = new CreateReservationUseCase(
-      reservations as any,
-      { getByUserId: vi.fn().mockResolvedValue({
-        userId: 'user-1',
-        enabled: true,
-        institutionalType: 'ESTUDIANTE',
-      }) } as any,
-      { getAvailability: vi.fn().mockResolvedValue({ available: true }) } as any,
-      { hasAcceptedCurrentVersion: vi.fn().mockResolvedValue(true) } as any,
-    );
+    const useCase = new CreateReservationUseCase(reservations as any);
 
     await expect(useCase.execute({
       userId: 'user-1',
@@ -87,12 +63,7 @@ describe('Reservation use cases', () => {
       requestedAt,
     })).rejects.toThrow(ConflictException);
 
-    const noOpenOperation = new CreateReservationUseCase(
-      { hasOpenReservationOrLoan: vi.fn().mockResolvedValue(false), create: vi.fn() } as any,
-      { getByUserId: vi.fn().mockResolvedValue({ userId: 'user-1', enabled: true, institutionalType: 'ESTUDIANTE' }) } as any,
-      { getAvailability: vi.fn().mockResolvedValue({ available: true }) } as any,
-      { hasAcceptedCurrentVersion: vi.fn().mockResolvedValue(true) } as any,
-    );
+    const noOpenOperation = new CreateReservationUseCase({ create: vi.fn() } as any);
     await expect(noOpenOperation.execute({
       userId: 'user-1',
       copyId: 'copy-1',
@@ -105,30 +76,20 @@ describe('Reservation use cases', () => {
       hasOpenReservationOrLoan: vi.fn(),
       create: vi.fn().mockResolvedValue(reservation),
     };
-    const useCase = new CreateReservationUseCase(
-      reservations as any,
-      { getByUserId: vi.fn().mockResolvedValue({ userId: 'user-1', enabled: true, institutionalType: 'DOCENTE' }) } as any,
-      { getAvailability: vi.fn().mockResolvedValue({ available: true }) } as any,
-      { hasAcceptedCurrentVersion: vi.fn().mockResolvedValue(true) } as any,
-    );
+    const useCase = new CreateReservationUseCase(reservations as any);
 
     await expect(useCase.execute({ userId: 'user-1', copyId: 'copy-1', requestedAt })).resolves.toEqual(reservation);
     expect(reservations.hasOpenReservationOrLoan).not.toHaveBeenCalled();
-    expect(reservations.create).toHaveBeenCalledWith(expect.objectContaining({
-      enforceSingleOpenOperation: false,
-    }));
+    expect(reservations.create).toHaveBeenCalledOnce();
   });
 
-  it('requires pickup inside the reservation window', async () => {
+  it('delegates pickup window checks to the transaction', async () => {
     const reservations = {
       findById: vi.fn().mockResolvedValue(reservation),
-      pickup: vi.fn().mockResolvedValue({ reservation, loan: { id: 'loan-1' } }),
+      pickup: vi.fn().mockRejectedValueOnce(new ConflictException('La ventana de recogida venció.'))
+        .mockResolvedValue({ reservation, loan: { id: 'loan-1' } }),
     };
-    const useCase = new PickupReservationUseCase(
-      reservations as any,
-      { getByUserId: vi.fn().mockResolvedValue({ enabled: true }) } as any,
-      { hasAcceptedCurrentVersion: vi.fn().mockResolvedValue(true) } as any,
-    );
+    const useCase = new PickupReservationUseCase(reservations as any);
 
     await expect(useCase.execute({
       reservationId: reservation.id,
@@ -141,28 +102,25 @@ describe('Reservation use cases', () => {
     })).resolves.toEqual({ id: 'loan-1' });
   });
 
-  it('rechecks eligibility and current terms before pickup', async () => {
+  it('propagates eligibility and current terms rejections from pickup', async () => {
     const reservations = {
       findById: vi.fn().mockResolvedValue(reservation),
-      pickup: vi.fn(),
+      pickup: vi.fn().mockRejectedValueOnce(new ConflictException('El usuario no es elegible para préstamos.'))
+        .mockRejectedValueOnce(new ConflictException('Debe aceptar los términos vigentes.')),
     };
-    const users = { getByUserId: vi.fn().mockResolvedValue({ enabled: false }) };
-    const terms = { hasAcceptedCurrentVersion: vi.fn().mockResolvedValue(true) };
-    const useCase = new PickupReservationUseCase(reservations as any, users as any, terms as any);
+    const useCase = new PickupReservationUseCase(reservations as any);
 
     await expect(useCase.execute({
       reservationId: reservation.id,
       pickedUpAt: requestedAt,
     })).rejects.toThrow(ConflictException);
-    expect(reservations.pickup).not.toHaveBeenCalled();
+    expect(reservations.pickup).toHaveBeenCalledOnce();
 
-    users.getByUserId.mockResolvedValue({ enabled: true });
-    terms.hasAcceptedCurrentVersion.mockResolvedValue(false);
     await expect(useCase.execute({
       reservationId: reservation.id,
       pickedUpAt: requestedAt,
     })).rejects.toThrow(ConflictException);
-    expect(reservations.pickup).not.toHaveBeenCalled();
+    expect(reservations.pickup).toHaveBeenCalledTimes(2);
   });
 
   it('rejects cancellation after the pickup deadline', async () => {
@@ -171,20 +129,20 @@ describe('Reservation use cases', () => {
         ...reservation,
         pickupDeadline: new Date(Date.now() - 1),
       }),
-      cancel: vi.fn(),
+      cancel: vi.fn().mockRejectedValue(new ConflictException('La ventana de recogida venció.')),
     };
     const useCase = new CancelReservationUseCase(reservations as any);
     await expect(useCase.execute({
       reservationId: reservation.id,
       userId: reservation.userId,
     })).rejects.toThrow(ConflictException);
-    expect(reservations.cancel).not.toHaveBeenCalled();
+    expect(reservations.cancel).toHaveBeenCalledOnce();
   });
 
   it('only allows the owner to cancel a confirmed reservation', async () => {
     const reservations = {
-      findById: vi.fn().mockResolvedValue(reservation),
-      cancel: vi.fn().mockResolvedValue({ ...reservation, status: 'CANCELADA' }),
+      cancel: vi.fn().mockRejectedValueOnce(new ConflictException('La reserva no pertenece al usuario autenticado.'))
+        .mockResolvedValue({ ...reservation, status: 'CANCELADA' }),
     };
     const useCase = new CancelReservationUseCase(reservations as any);
 
@@ -198,5 +156,6 @@ describe('Reservation use cases', () => {
       userId: reservation.userId,
       reason: 'Ya no necesito el ejemplar',
     })).resolves.toMatchObject({ status: 'CANCELADA' });
+    expect(reservations.cancel).toHaveBeenLastCalledWith(expect.objectContaining({ userId: reservation.userId }));
   });
 });
