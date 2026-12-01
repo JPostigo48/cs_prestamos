@@ -5,6 +5,7 @@ import { inMemoryPrisma } from '../../../../../../test/helpers/in-memory-prisma.
 import { categoryPolicyFixture } from '../../../../../../test/helpers/category-policy-fixture.js';
 import { ReservationExpiryService } from '../../reservation-expiry.service.js';
 import { ReservationStatus } from '../../../domain/entities/reservation.js';
+import { ReservationNoShowHistoricalConflict } from '../../integration/reservation-no-show.js';
 
 const deadline = new Date('2026-11-04T10:30:00.123Z');
 const after = new Date(deadline.getTime() + 1);
@@ -199,6 +200,23 @@ describe('vencimiento + NO_SHOW LEVE, repositorios reales con doble transacciona
     },
   );
 
+  it('el procesador focal no absorbe fallos de auditoría y revierte reclamación y liberación', async () => {
+    const { db, repository } = setup();
+    const runtime = db.client.runtime();
+    const query = runtime.query.bind(runtime);
+    const spy = vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
+      if (plan.table === 'auditorias_usuario' && plan.operation === 'insert')
+        throw new Error('audit unavailable');
+      return query(plan);
+    });
+    await expect(repository.expireById('reservation', after)).rejects.toThrow('audit unavailable');
+    expect(db.rows('reservas')[0].estado).toBe('CONFIRMADA');
+    expect(db.rows('ejemplares')[0].estado).toBe('RESERVADO');
+    expect(db.rows('incumplimientos')).toHaveLength(0);
+    spy.mockRestore();
+    expect((await repository.expireById('reservation', after))?.status).toBe('VENCIDA');
+  });
+
   it.each([
     'kind',
     'categoryId',
@@ -231,6 +249,42 @@ describe('vencimiento + NO_SHOW LEVE, repositorios reales con doble transacciona
     expect(db.rows('reservas')[0].estado).toBe('CONFIRMADA');
     expect(db.rows('usuarios')[0].confianza).toBe('80.00');
     expect(db.rows('sanciones')).toHaveLength(0);
+  });
+
+  it('503 histórico tipado aísla una reserva; la sana expira y la dañada se reemite tras corregir', async () => {
+    const { db, repository } = setup();
+    const damaged = db.rows('reservas')[0]!;
+    damaged.configurationSnapshot.reservationNoShow.ruleVersionId = 'different-rule';
+    const healthy = { ...damaged, id: 'healthy', ejemplarId: 'healthy-copy',
+      configurationSnapshot: { reservationNoShow: {
+        ...damaged.configurationSnapshot.reservationNoShow,
+        ruleVersionId: db.rows('versiones_regla').find((r) => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!.id,
+      } } };
+    db.rows('reservas').push(healthy);
+    db.rows('ejemplares').push({ ...db.rows('ejemplares')[0]!, id: 'healthy-copy' });
+    await expect(repository.expireById('reservation', after)).rejects.toMatchObject({
+      status: 503, diagnostic: 'NO_SHOW_RULE_MISMATCH',
+    });
+    expect(await repository.expireById('healthy', after)).toMatchObject({ status: 'VENCIDA' });
+    expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
+    expect(db.rows('ejemplares')[0]!.estado).toBe('RESERVADO');
+    expect(db.rows('incumplimientos')).toHaveLength(1);
+    expect(db.rows('usuarios')[0]!.confianza).toBe('75.75');
+    db.rows('reservas')[0]!.configurationSnapshot.reservationNoShow.ruleVersionId = healthy.configurationSnapshot.reservationNoShow.ruleVersionId;
+    expect((await repository.expireById('reservation', after))?.status).toBe('VENCIDA');
+    expect(db.rows('incumplimientos')).toHaveLength(2);
+    expect(new ReservationNoShowHistoricalConflict('NO_SHOW_RULE_MISMATCH', 'safe').getStatus()).toBe(503);
+  });
+
+  it('no interpreta una publicación malformada del snapshot como ausencia recuperable por fallback', async () => {
+    const { db, repository } = setup();
+    db.rows('reservas')[0]!.configurationSnapshot.reservationNoShow.termsVersionId = 'not-a-uuid';
+    await expect(repository.expireById('reservation', after)).rejects.toMatchObject({
+      status: 503, diagnostic: 'NO_SHOW_REFERENCE_INVALID',
+    });
+    expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
+    expect(db.rows('ejemplares')[0]!.estado).toBe('RESERVADO');
+    expect(db.rows('incumplimientos')).toHaveLength(0);
   });
 
   it('usa la publicación histórica aunque haya otra actual con una penalización distinta', async () => {

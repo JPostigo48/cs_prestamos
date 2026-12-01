@@ -5,7 +5,7 @@ export { historyState, type HistoryState } from '../personal-history'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { CalendarClock, BookOpen, Clock, CircleCheck, TriangleAlert } from '@lucide/vue'
-import { getSession } from '../../auth/api/auth-api'
+import { useSessionContext } from '../../auth/useSessionContext'
 import { getHistory } from '../../users/api/student-api'
 import { parseLoans } from '../api/loan-contracts'
 import type { Loan } from '../api/loans-api'
@@ -13,7 +13,7 @@ import { cancelReservation, type Reservation } from '../api/reservations-api'
 import { combineHistory, getPersonalReservations, type OperationState } from '../personal-history'
 import { pendingMutation } from '../../../shared/api/mutation-guard'
 import { useCopyDetails } from '../../inventory/useCopyDetails'
-import { useRemote } from '../../../shared/composables/useRemote'
+import { RECENT_READ_MS, useRemote } from '../../../shared/composables/useRemote'
 import { operationError, operationMessage } from '../operation-presentation'
 import RemoteState from '../../../shared/components/RemoteState.vue'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
@@ -21,11 +21,13 @@ import StatusBadge from '../../../shared/components/StatusBadge.vue'
 import { dateTime } from '../../../shared/format'
 import { inventoryActionAllowed, inventoryCompatibilityMessage } from '../../inventory/api/compatibility-contracts'
 
-const session = getSession()!
-const loans = useRemote(async signal => parseLoans(await getHistory(session.user.id, signal)))
-const reservations = useRemote(signal => getPersonalReservations(session.user.id, signal))
+const context = useSessionContext()
+const { active: sessionActive, isCurrent: sameSession } = context
+const session = context.session!
+const loans = useRemote(async signal => parseLoans(await getHistory(session.user.id, signal, context.key)), undefined, true, undefined, context)
+const reservations = useRemote(signal => getPersonalReservations(session.user.id, signal, context.key), undefined, true, undefined, context)
 const operations = computed(() => combineHistory(loans.data.value ?? [], reservations.data.value ?? []))
-const copies = useCopyDetails(() => operations.value)
+const copies = useCopyDetails(() => operations.value, { context })
 const filter = ref(useRoute()?.query.filter === 'por-recoger' ? 'PENDIENTES' : 'TODOS')
 const filters = [
   { key: 'TODOS', label: 'Todo el historial', states: [] },
@@ -61,22 +63,25 @@ const selected = ref<Reservation | null>(null), reason = ref(''), sending = ref(
 function select(item: Reservation) { selected.value = item; reason.value = ''; error.value = '' }
 async function cancel() {
   const item = selected.value
-  if (!item || sending.value || pendingMutation('cancel:' + item.id)) return
+  if (!item || sending.value || !sameSession() || pendingMutation('cancel:' + item.id)) return
   if (!inventoryActionAllowed(copies.value[item.copyId]?.compatibility, 'release')) return
   sending.value = true
   error.value = ''
   try {
     await cancelReservation(item.id, reason.value, session.user.id)
+    if (!sameSession()) return
     selected.value = null
     notice.value = 'Reserva cancelada.'
-    await Promise.all([reservations.refresh(), loans.refresh()])
-  } catch (cause) { error.value = operationError(cause) }
+    // El DELETE cambia reservas, no préstamos. Conservamos una lectura de
+    // préstamos en curso o reciente; si es antigua o falló, volvemos a pedirla.
+    await Promise.all([reservations.refresh(), !loans.loading.value && !loans.isFresh(RECENT_READ_MS) ? loans.refresh() : undefined])
+  } catch (cause) { if (sameSession()) error.value = operationError(cause) }
   finally { sending.value = false }
 }
 </script>
 <template>
-  <p class="muted history-intro">De la reserva a la devolución, en un solo historial.</p>
-  <section class="panel stack">
+  <p v-if="sessionActive" class="muted history-intro">De la reserva a la devolución, en un solo historial.</p>
+  <section v-if="sessionActive" class="panel stack">
     <div class="row history-filters" role="group" aria-label="Filtrar historial">
       <button v-for="option in filters" :key="option.key" type="button" :class="{ primary: filter === option.key }" :aria-pressed="filter === option.key" @click="filter = option.key">
         {{ option.label }} ({{ operations.filter(item => matches(item.state, option.key)).length }})
@@ -126,7 +131,7 @@ async function cancel() {
       </article>
     </div>
   </section>
-  <ModalDialog v-if="selected" title="Cancelar reserva" :subtitle="copies[selected.copyId]?.recurso.nombre" compact :busy="sending" @close="selected = null">
+  <ModalDialog v-if="sessionActive && selected" title="Cancelar reserva" :subtitle="copies[selected.copyId]?.recurso.nombre" compact :busy="sending" @close="selected = null">
     <form class="stack" @submit.prevent="cancel"><p>Se liberará tu reserva de este recurso.</p><label>Motivo opcional<textarea v-model="reason" maxlength="500" /></label>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <p v-if="pendingMutation('cancel:' + selected.id) && !sending" role="status">Resultado incierto. No repitas el envío; verifica el estado con el personal.</p>

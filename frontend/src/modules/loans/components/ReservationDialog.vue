@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useRouter, type RouteLocationRaw } from 'vue-router'
 import { CalendarClock, CalendarX, Check, Info, TriangleAlert } from '@lucide/vue'
 import type { Copy } from '../../inventory/api/inventory-api'
 import { isCopyEligibleForLoan } from '../../inventory/api/copy-contracts'
 import { inventoryActionAllowed, inventoryCompatibilityMessage } from '../../inventory/api/compatibility-contracts'
 import CategoryIcon from '../../inventory/components/CategoryIcon.vue'
-import { getSession } from '../../auth/api/auth-api'
+import { useSessionContext } from '../../auth/useSessionContext'
 import { cancelReservation, createReservation, listReservations, type Reservation } from '../api/reservations-api'
 import ModalDialog from '../../../shared/components/ModalDialog.vue'
 import { operationError, operationMessage } from '../operation-presentation'
@@ -20,6 +20,9 @@ import { futurePreset, limaInstant, reservationTimeError } from '../../system/re
 const props = defineProps<{ copies: Copy[]; resourceName: string; categoryName?: string; catalogTo?: RouteLocationRaw; returnFocus?: HTMLElement | null }>()
 const emit = defineEmits<{ close: []; created: [] }>()
 const router = useRouter()
+const context = useSessionContext()
+const { active: sessionActive, isCurrent: sameContext, signal } = context
+const owner = context.session?.user.id
 const headingId = useId()
 const heading = ref<HTMLHeadingElement>(), keepButton = ref<HTMLButtonElement>(), cancelButton = ref<HTMLButtonElement>()
 const verificationButton = ref<HTMLButtonElement>(), formError = ref<HTMLParagraphElement>()
@@ -31,15 +34,16 @@ const copyId = ref(''),
   uncertain = ref(false),
   result = ref<Reservation | null>(null)
 const cancelling = ref(false), rejected = ref(false), checking = ref(false), navigating = ref(false)
-let reconciliation: AbortController | undefined
 let submitted: { owner: string; copyId: string; requestedAt: string } | undefined
-const settings = useRemote(getReservationSettings, undefined, true, { capabilityMessage: 'No pudimos consultar el horario de reservas. Vuelve a intentarlo más tarde.' })
+const settings = useRemote(getReservationSettings, undefined, true, { capabilityMessage: 'No pudimos consultar el horario de reservas. Vuelve a intentarlo más tarde.' }, context)
 const eligibleCopies = computed(() => props.copies.filter(isCopyEligibleForLoan))
 const resultCopy = computed(() => props.copies.find(copy => copy.id === result.value?.copyId))
 const compatibilityNotice = computed(() => props.copies.map(c => inventoryCompatibilityMessage(c.compatibility)).find(Boolean) || '')
 const now = ref(Date.now())
-const timer = setInterval(() => { now.value = Date.now() }, 1000)
-onBeforeUnmount(() => { clearInterval(timer); reconciliation?.abort() })
+if (sessionActive.value) {
+  const timer = setInterval(() => { now.value = Date.now() }, 1000)
+  signal.addEventListener('abort', () => clearInterval(timer), { once: true })
+}
 const validation = computed(() => settings.data.value
   ? reservationTimeError(selectedDate.value, selectedTime.value, settings.data.value, now.value) : '')
 const windowLabel = computed(() => pickupWindow(result.value?.requestedAt, result.value?.pickupDeadline, now.value))
@@ -50,7 +54,7 @@ const title = computed(() => ({ form: 'Reservar ejemplar', receipt: '¡Reserva c
 const busy = computed(() => sending.value || checking.value || navigating.value)
 const canCancel = computed(() => {
   const item = result.value
-  return item?.status === 'CONFIRMADA' && item.userId === getSession()?.user.id && !rejected.value && !uncertain.value &&
+  return sessionActive.value && item?.status === 'CONFIRMADA' && item.userId === owner && !rejected.value && !uncertain.value &&
     !!windowLabel.value && Date.parse(item.pickupDeadline) >= now.value &&
     inventoryActionAllowed(resultCopy.value?.compatibility, 'release') && !pendingMutation('cancel:' + item.id)
 })
@@ -79,6 +83,7 @@ function keepReservation() {
   cancelling.value = false
 }
 function confirmed(item: Reservation) {
+  if (!sameContext()) return
   result.value = item
   uncertain.value = false
   error.value = ''
@@ -101,12 +106,13 @@ function preset(minutes: number) {
 async function cancelConfirmed() {
   now.value = Date.now()
   const item = result.value
-  if (!item || mode.value !== 'question' || busy.value || !canCancel.value) return
+  if (!item || mode.value !== 'question' || busy.value || !canCancel.value || !sameContext()) return
   sending.value = true
   error.value = ''
   try {
     confirmed(await cancelReservation(item.id, '', item.userId))
   } catch (cause) {
+    if (!sameContext()) return
     error.value = operationError(cause)
     uncertain.value = pendingMutation('cancel:' + item.id)
     if (!uncertain.value && rejectCancellation(cause)) {
@@ -117,29 +123,27 @@ async function cancelConfirmed() {
 }
 
 async function verifyResult() {
-  if (!uncertain.value || busy.value) return
+  if (!uncertain.value || busy.value || !sameContext()) return
   const item = result.value, attempt = submitted
-  const owner = getSession()?.user.id
   if (!owner || owner !== (item?.userId ?? attempt?.owner) || (!item && !attempt)) return
-  const controller = reconciliation = new AbortController()
   checking.value = true
   error.value = ''
   try {
     const { items } = await listReservations({ userId: owner, copyId: item?.copyId ?? attempt!.copyId,
-      status: item ? 'CANCELADA' : 'CONFIRMADA', page: '1', limit: '20' }, controller.signal)
-    if (controller.signal.aborted || getSession()?.user.id !== owner) return
+      status: item ? 'CANCELADA' : 'CONFIRMADA', page: '1', limit: '20' }, signal, context.key)
+    if (!sameContext()) return
     const match = items.find(row => item ? row.id === item.id :
       Date.parse(row.requestedAt) === Date.parse(attempt!.requestedAt) && Date.parse(row.pickupDeadline) >= Date.now())
     const operation = item ? 'cancel:' + item.id : 'reserve:' + attempt!.copyId
     if (match && !pendingMutation(operation)) confirmed(match)
     else error.value = 'La consulta aún no confirma el resultado. Puedes volver a verificarlo sin reenviar la solicitud.'
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = operationError(cause)
+    if (sameContext()) error.value = operationError(cause)
   } finally { checking.value = false }
 }
 
 async function goTo(destination: RouteLocationRaw) {
-  if (busy.value) return
+  if (busy.value || !sameContext()) return
   navigating.value = true
   try {
     // Leaving the detail unmounts the dialog. The destination loads current data;
@@ -157,18 +161,19 @@ async function submit() {
     sending.value ||
     uncertain.value ||
     result.value ||
+    !sameContext() ||
     !settings.data.value || settings.loading.value || validation.value ||
     !eligibleCopies.value.some((c) => c.id === copyId.value)
   )
     return
   const requestedAt = limaInstant(selectedDate.value, selectedTime.value)!
-  const owner = getSession()?.user.id
   submitted = owner ? { owner, copyId: copyId.value, requestedAt } : undefined
   sending.value = true
   error.value = ''
   try {
     confirmed(await createReservation(copyId.value, requestedAt))
   } catch (cause) {
+    if (!sameContext()) return
     error.value = operationError(cause)
     uncertain.value = cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)
   } finally {
@@ -177,7 +182,7 @@ async function submit() {
 }
 </script>
 <template>
-  <ModalDialog :title="title" :subtitle="resourceName" :content-title-id="result ? headingId : undefined" :return-focus="returnFocus" :busy="busy" :mobile-sheet="!result" compact @close="emit('close')">
+  <ModalDialog v-if="sessionActive" :title="title" :subtitle="resourceName" :content-title-id="result ? headingId : undefined" :return-focus="returnFocus" :busy="busy" :mobile-sheet="!result" compact @close="emit('close')">
     <form v-if="!result" class="stack reservation-form" @submit.prevent="submit">
         <label
           >Ejemplar disponible<select v-model="copyId" required :disabled="sending || uncertain">

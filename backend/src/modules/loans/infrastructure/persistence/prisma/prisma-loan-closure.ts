@@ -1,9 +1,11 @@
 import {
-  lockLoanInventory,
   LoanInventoryContentionException,
+  lockPublishedLoanPolicy,
 } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { assertLoanSchema, loanSchemaTransaction, requireLoanColumns, LOAN_OPERATION_SCHEMA } from '../../loan-schema.js';
+import { lockLoanAdministration, LoanScopeChangedError } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+import { lockCirculationScope } from '../../integration/loan-operation-scope.js';
+import { assertLoanSchema, scopedLoanTransaction, requireLoanColumns, LOAN_OPERATION_SCHEMA } from '../../loan-schema.js';
 import { SchemaCapabilityUnavailableException, type KnownSchemaCapabilities } from '../../../../../shared/infrastructure/prisma/schema-capabilities.js';
 import { setTimeout as wait } from 'node:timers/promises';
 import {
@@ -40,6 +42,12 @@ type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 const json = (value: unknown): Json =>
   JSON.parse(JSON.stringify(value)) as Json;
 const cents = (value: number) => Math.round((value + Number.EPSILON) * 100);
+
+/** PostgreSQL normaliza UUID al leer; los identificadores opacos de dobles no cambian. */
+function sameDatabaseId(left: string | undefined, right: string | undefined): boolean {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  return left === right || Boolean(left && right && uuid.test(left) && uuid.test(right) && left.toLowerCase() === right.toLowerCase());
+}
 
 /** Orden canónico independiente del orden de propiedades, partes y evidencias. */
 export function closureRequestHash(data: CloseLoanData): string {
@@ -154,7 +162,9 @@ export class PrismaLoanClosure {
   }
 
   private async resolveReturnPolicy(loanId: string): Promise<ReturnPolicy> {
-    const tx = this.prisma.client.runtime();
+    return this.prisma.client.transaction(async tx => {
+    await lockLoanAdministration(this.prisma, tx, 'shared');
+    await lockPublishedLoanPolicy(this.prisma, tx);
     const sql = this.prisma.sql.public;
     const loan = (
       await tx.query(
@@ -199,6 +209,7 @@ export class PrismaLoanClosure {
       lossPolicy: { ...policy.loss, versionId: policy.loss.id },
       rewardPolicy: { ...policy.reward, versionId: policy.reward.id },
     };
+    });
   }
 
   async close(data: CloseLoanData): Promise<Loan> {
@@ -261,10 +272,10 @@ export class PrismaLoanClosure {
     if (!previous) return null;
     const actor = previous.actor as { accountId?: string; userId?: string };
     if (
-      previous.prestamoId !== data.loanId ||
+      !sameDatabaseId(previous.prestamoId, data.loanId) ||
       previous.requestHash !== hash ||
-      actor.accountId !== data.actor.accountId ||
-      actor.userId !== data.actor.userId
+      !sameDatabaseId(actor.accountId, data.actor.accountId) ||
+      !sameDatabaseId(actor.userId, data.actor.userId)
     )
       throw new ConflictException(
         'La solicitud ya fue usada con otro préstamo, actor o cuerpo.',
@@ -278,8 +289,9 @@ export class PrismaLoanClosure {
     requestId: string,
   ): Promise<Loan> {
     try {
-      return await loanSchemaTransaction(this.prisma, LOAN_OPERATION_SCHEMA, 'loans.close', async (tx) => {
-        await lockLoanInventory(this.prisma, tx);
+      return await scopedLoanTransaction(this.prisma, LOAN_OPERATION_SCHEMA, 'loans.close', async (tx) => {
+        await lockLoanAdministration(this.prisma, tx, 'shared');
+        await lockPublishedLoanPolicy(this.prisma, tx);
         // Revalidar tras adquirir la barrera: pudo confirmarse desde la lectura externa.
         const previous = await this.previousClosure(tx, data, hash, requestId);
         if (previous) return previous;
@@ -288,7 +300,7 @@ export class PrismaLoanClosure {
         const owner = (
           await tx.query(
             sql.prestamos
-              .select('usuarioId')
+              .select('usuarioId', 'ejemplarId')
               .where((r, f) => f.eq(r.id, data.loanId))
               .limit(1)
               .build(),
@@ -305,6 +317,11 @@ export class PrismaLoanClosure {
           )
         )[0];
         if (!user) throw new NotFoundException('Usuario no encontrado.');
+        await lockCirculationScope(this.prisma, tx, owner.usuarioId, [owner.ejemplarId]);
+        // Dos lectores de replay pueden ver vacío antes del primer COMMIT.
+        // La espera por el titular permite observar el resultado confirmado sin repetir efectos.
+        const replay = await this.previousClosure(tx, data, hash, requestId);
+        if (replay) return replay;
         const loan = (
           await tx.query(
             sql.prestamos
@@ -322,8 +339,8 @@ export class PrismaLoanClosure {
               .build(),
           )
         )[0];
-        if (!loan || loan.usuarioId !== owner.usuarioId)
-          throw new ConflictException('El titular del préstamo cambió.');
+        if (!loan || loan.usuarioId !== owner.usuarioId || loan.ejemplarId !== owner.ejemplarId)
+          throw new LoanScopeChangedError();
         // Única captura del reloj, DESPUÉS de los dos bloqueos.
         const now = new Date();
         const closure = (
@@ -489,9 +506,8 @@ export class PrismaLoanClosure {
         const copy = (
           await tx.query(
             sql.ejemplares
-              .update({ id: loan.ejemplarId })
+              .select('id', 'recursoId', 'habilitado')
               .where((r, f) => f.eq(r.id, loan.ejemplarId))
-              .returning('id', 'recursoId', 'habilitado')
               .build(),
           )
         )[0];
@@ -500,9 +516,8 @@ export class PrismaLoanClosure {
         const resource = (
           await tx.query(
             sql.recursos
-              .update({ id: copy.recursoId })
+              .select('activo', 'categoriaId')
               .where((r, f) => f.eq(r.id, copy.recursoId))
-              .returning('activo', 'categoriaId')
               .build(),
           )
         )[0];
@@ -511,9 +526,8 @@ export class PrismaLoanClosure {
         const category = (
           await tx.query(
             sql.categorias_recurso
-              .update({ id: resource.categoriaId })
+              .select('activo')
               .where((r, f) => f.eq(r.id, resource.categoriaId))
-              .returning('activo')
               .build(),
           )
         )[0];
@@ -681,6 +695,7 @@ export class PrismaLoanClosure {
             .returning('id')
             .build(),
         );
+        this.prisma.recordDeadline?.(tx, 'loan', result.id);
         return result;
       });
     } catch (error) {

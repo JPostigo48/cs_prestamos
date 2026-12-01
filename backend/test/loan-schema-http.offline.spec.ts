@@ -57,7 +57,8 @@ describe('Productive HTTP filter → real JSON → frontend client/presenter, of
     const projected = project(response);
     expect(projected).toEqual({ status: 503, code: 'SCHEMA_CAPABILITY_UNAVAILABLE', operation: 'loans.close', diagnostic,
       message: 'La operación no está disponible temporalmente. Intente nuevamente más tarde. [SCHEMA_CAPABILITY_UNAVAILABLE: loans.close]',
-      presented: 'La operación no está disponible temporalmente. Intente nuevamente más tarde. [SCHEMA_CAPABILITY_UNAVAILABLE: loans.close]' });
+      presented: 'No se pudo completar la solicitud. Vuelve a intentarlo más tarde.' });
+    expect(projected.presented).not.toMatch(/SCHEMA_|loans\.close|SQL/);
   });
 
   it.each(['SCHEMA_INCOMPLETE', 'SCHEMA_UNKNOWN'] as const)('does not spread provider details or reflect an arbitrary message: %s', async (diagnostic) => {

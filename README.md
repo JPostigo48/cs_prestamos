@@ -4,6 +4,8 @@ Sistema para registrar y controlar préstamos de libros, equipos y otros recurso
 
 ## Estado actual
 
+**v0.2.5 — Performance Optimization: candidato local no publicado.** Para estado verificable, limitaciones y puerta de promoción consultar [CHANGELOG](CHANGELOG.md), [arquitectura de rendimiento](docs/architecture/performance-v025.md) y [matriz de evidencia](docs/development/performance-v025-verification.md). Las descripciones históricas de alcance planificado más abajo no sustituyen ese corte de implementación.
+
 El repositorio ya cuenta con una base técnica ejecutable del backend:
 
 - API NestJS con TypeScript y organización modular basada en DDD/Clean Architecture;

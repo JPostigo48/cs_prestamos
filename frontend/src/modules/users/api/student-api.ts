@@ -42,8 +42,8 @@ export const getEligibility = async (id: string, signal?: AbortSignal) =>
   }), id)
 export const getSanctions = (id: string, signal?: AbortSignal) =>
   authenticatedRequest<Sanction[]>('/users/' + encodeURIComponent(id) + '/sanctions', { signal })
-export const getHistory = (id: string, signal?: AbortSignal) =>
-  authenticatedRequest<Loan[]>('/loans/user/' + encodeURIComponent(id) + '/history', { signal })
+export const getHistory = (id: string, signal?: AbortSignal, sessionKey?: string) =>
+  authenticatedRequest<Loan[]>('/loans/user/' + encodeURIComponent(id) + '/history', { signal, sessionKey })
 export interface AppealConfirmation { id: string; status: 'PENDIENTE'; userId: string; sanctionId: string }
 const confirmedAppeals = shallowReactive(new Map<string, AppealConfirmation>())
 const appealDrafts = shallowReactive(new Map<string, string>())

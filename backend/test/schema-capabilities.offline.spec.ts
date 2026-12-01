@@ -47,6 +47,11 @@ function complete(): SchemaMetadata {
       Object.entries(columns).map(([name, spec]) => ({ table, name, ...spec })),
     ),
     constraints: [
+      ...[
+        ['configuracion_reservas_positive_revision_c2490804', '(version >= 1)'],
+        ['configuracion_reservas_singleton_check_7faf435e', '(id = 1)'],
+        ['configuracion_reservas_wait_check_fb2a7262', '(("pickupWaitMinutes" >= 1) AND ("pickupWaitMinutes" <= 240))'],
+      ].map(([name, expression]) => constraint({ table: 'configuracion_reservas', name, expression })),
       ...SCHEMA_ENUMS.map((e) =>
         constraint({
           table: e.table,
@@ -188,6 +193,7 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
       copyPhysicalState: true,
       loanClosure: true,
       loanEpisodes: true,
+      reservationSettings: true,
       loanPolicyEpisodes: true,
     });
     expect(factory).toHaveBeenCalledOnce();
@@ -199,17 +205,23 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
       ),
       'utf8',
     );
-    for (const f of SCHEMA_FOREIGN_KEYS)
+    for (const f of SCHEMA_FOREIGN_KEYS.filter(f => f.column !== 'reservaId'))
       expect(migration).toContain(`name: '${f.table}_${f.column}_fkey'`);
-    for (const u of SCHEMA_UNIQUES.filter((u) => u.kind === 'u'))
+    for (const u of SCHEMA_UNIQUES.filter((u) => u.kind === 'u' && u.name !== 'incumplimientos_reservaId_key'))
       expect(migration).toContain(`constraint: '${u.name}'`);
     for (const [table, columns] of Object.entries(SCHEMA_COLUMNS)) {
+      if (table === 'configuracion_reservas') continue;
       expect(migration).toContain(`table: '${table}'`);
       for (const name of Object.keys(columns)) {
-        if (table !== 'prestamos')
+        if (table !== 'prestamos' && name !== 'reservaId')
           expect(migration).toContain(`col('${name}',`);
       }
     }
+    const noShow = readFileSync(new URL('../prisma/migrations/app/20261104T1239_reservation_no_show/migration.ts', import.meta.url), 'utf8');
+    expect(noShow).toContain("constraint: 'incumplimientos_reservaId_key'");
+    expect(noShow).toContain("name: 'incumplimientos_reservaId_fkey'");
+    const settings = readFileSync(new URL('../prisma/migrations/app/20261104T1117_reservation_settings/migration.ts', import.meta.url), 'utf8');
+    for (const name of Object.keys(SCHEMA_COLUMNS.configuracion_reservas)) expect(settings).toContain(`col('${name}',`);
     const plan = query.mock.calls[0]![0];
     // Native raw builder yields bound ParamRefs, not interpolated identifiers/SQL.
     const serialized = JSON.stringify(plan);
@@ -235,6 +247,40 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     expect(sqlFragments).not.toContain('public');
     expect(sqlFragments).not.toContain('cierres_prestamo');
     expect(Object.isFrozen(snapshot.capabilities)).toBe(true);
+  });
+
+  it.each(['incumplimientos_reservaId_key', 'incumplimientos_reservaId_fkey',
+    'configuracion_reservas_pkey', 'configuracion_reservas_wait_check_fb2a7262'])(
+    'fails startup if reservation dependency %s is absent', async name => {
+      const metadata = complete();
+      metadata.constraints = metadata.constraints.filter(c => c.name !== name);
+      const h = setup(metadata);
+      await expect(h.provider.preflight()).rejects.toMatchObject({
+        response: { diagnostic: 'SCHEMA_INCOMPLETE', operation: 'startup' },
+      });
+      expect(h.query).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('preflight coalesces repeated calls with bundles after time passes', async () => {
+    const h = setup();
+    expect(h.provider.preflight()).toBe(h.provider.preflight());
+    const snapshots = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+      i % 2 ? h.provider.preflight() : h.provider.assert('loanEpisodes', 'request')));
+    expect(snapshots.every(s => s === snapshots[0])).toBe(true);
+    h.setTime(3_600_000);
+    await h.provider.preflight();
+    await h.provider.assert('copyPhysicalState', 'tx', { query: vi.fn() } as never);
+    expect(h.query).toHaveBeenCalledOnce();
+  });
+
+  it('does not share decisions between two application providers', async () => {
+    const first = setup();
+    const second = setup({ tables: [], columns: [], constraints: [] });
+    await first.provider.preflight();
+    await expect(second.provider.preflight()).rejects.toMatchObject({ response: { diagnostic: 'SCHEMA_INCOMPLETE' } });
+    expect(first.query).toHaveBeenCalledOnce();
+    expect(second.query).toHaveBeenCalledOnce();
   });
 
   it('partial columns remain individually usable even when their bundle is incomplete', async () => {
@@ -308,7 +354,7 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     'does not trust an incompatible unique: %s',
     async (change) => {
       const data = complete();
-      const unique = data.constraints.find((c) => c.kind === 'u')!;
+    const unique = data.constraints.find((c) => c.kind === 'u' && c.columns.length > 1)!;
       const key = `unique:${unique.name}`;
       if (change === 'missing')
         data.constraints = data.constraints.filter((c) => c !== unique);
@@ -330,7 +376,7 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     'validates text enum CHECK semantics, not its name or label substrings: %s',
     async (change) => {
       const data = complete();
-      const check = data.constraints[0]!;
+      const check = data.constraints.find(c => c.table === 'ejemplares' && c.kind === 'c')!;
       if (change === 'unvalidated') check.validated = false;
       if (change === 'missing-label')
         check.expression = check.expression!.replace(
@@ -350,7 +396,7 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     },
   );
 
-  it('deduplicates concurrent inspection and expires positive and negative cache at exactly 30s', async () => {
+  it('deduplicates concurrent inspection across bundles and time', async () => {
     const h = setup({ tables: [], columns: [], constraints: [] });
     const snapshots = await Promise.all(
       Array.from({ length: 12 }, () => h.provider.snapshot()),
@@ -361,14 +407,14 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     h.setTime(29_999);
     expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(false);
     h.setTime(30_000);
-    expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(true);
+    expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(false);
     h.setMetadata({ tables: [], columns: [], constraints: [] });
     h.setTime(60_000);
     expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(false);
-    expect(h.query).toHaveBeenCalledTimes(3);
+    expect(h.query).toHaveBeenCalledOnce();
   });
 
-  it('invalidation cannot let an older in-flight inspection overwrite newer metadata', async () => {
+  it('in-flight inspection remains pinned after a later schema change', async () => {
     const h = setup();
     let resolve!: (value: ReturnType<typeof result>) => void;
     h.query.mockImplementationOnce(
@@ -378,16 +424,14 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
         }),
     );
     const older = h.provider.snapshot();
-    h.provider.invalidate();
-    expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(true);
     resolve(result({ tables: [], columns: [], constraints: [] }));
     await older;
-    expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(true);
-    expect(h.query).toHaveBeenCalledTimes(2);
+    expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(false);
+    expect(h.query).toHaveBeenCalledOnce();
   });
 
   it.each(['ECONNRESET', '42501', '42601', '42703', '42P01'])(
-    'metadata failure %s is unknown, safe and never cached as missing',
+    'metadata failure %s is unknown, safe and pinned',
     async (code) => {
       const h = setup();
       h.query.mockRejectedValueOnce({
@@ -401,8 +445,7 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
         diagnostic: 'METADATA_UNAVAILABLE',
       });
       expect(JSON.stringify(snapshot)).not.toContain('secret');
-      expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(true);
-      h.provider.invalidate();
+      expect((await h.provider.snapshot()).status).toBe('unknown');
       h.query.mockRejectedValueOnce({ code, message: 'secret' });
       await expect(
         h.provider.assert('loanEpisodes', 'synchronizeEpisodes'),
@@ -436,20 +479,16 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     expect((await h.provider.snapshot()).status).toBe('unknown');
   });
 
-  it('explicit runtime revalidates every time and never leaks transaction metadata into shared cache', async () => {
+  it('explicit runtime never queries catalog after initialization', async () => {
     const h = setup();
     await h.provider.assert('loanPolicyEpisodes', 'beforeTransaction');
     const query = vi
       .fn()
       .mockResolvedValue(result({ tables: [], columns: [], constraints: [] }));
     const tx = { query } as unknown as SchemaCapabilityRuntime;
-    await expect(
-      h.provider.assert('loanPolicyEpisodes', 'write', tx),
-    ).rejects.toBeInstanceOf(SchemaCapabilityUnavailableException);
-    await expect(
-      h.provider.assert('loanPolicyEpisodes', 'write', tx),
-    ).rejects.toBeInstanceOf(SchemaCapabilityUnavailableException);
-    expect(query).toHaveBeenCalledTimes(2);
+    await h.provider.assert('loanPolicyEpisodes', 'write', tx);
+    await h.provider.assert('loanPolicyEpisodes', 'write', tx);
+    expect(query).not.toHaveBeenCalled();
     expect((await known(h.provider)).bundles.loanPolicyEpisodes).toBe(true);
     expect(h.query).toHaveBeenCalledOnce();
   });
@@ -466,14 +505,14 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
       await expect(h.provider.rethrowAfterRollback(
         error, ['copyPhysicalState', 'loanEpisodes'], 'test.write',
       )).rejects.toBe(error);
-      expect(h.query).toHaveBeenCalledTimes(2);
-      expect((await known(h.provider)).bundles.loanClosure).toBe(false);
-      expect(h.query).toHaveBeenCalledTimes(2);
+      expect(h.query).toHaveBeenCalledOnce();
+      expect((await known(h.provider)).bundles.loanClosure).toBe(true);
+      expect(h.query).toHaveBeenCalledOnce();
     },
   );
 
   it.each(['42703', '42P01'])(
-    'post-rollback classification confirms missing required bundles after %s',
+    'post-rollback does not infer a missing bundle after %s',
     async (code) => {
       const h = setup();
       await known(h.provider);
@@ -482,15 +521,13 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
       h.setMetadata(data);
       await expect(h.provider.rethrowAfterRollback(
         { code }, ['copyPhysicalState', 'loanClosure'], 'test.write',
-      )).rejects.toMatchObject({ response: {
-        statusCode: 503, operation: 'test.write', diagnostic: 'SCHEMA_INCOMPLETE',
-      } });
-      expect(h.query).toHaveBeenCalledTimes(2);
+      )).rejects.toMatchObject({ code });
+      expect(h.query).toHaveBeenCalledOnce();
     },
   );
 
   it.each(['42501', 'ECONNRESET', '42601', '42703', '42P01'])(
-    'post-rollback metadata failure %s is safe unknown and not cached',
+    'post-rollback does not access metadata on %s',
     async code => {
       const h = setup();
       await known(h.provider);
@@ -498,14 +535,9 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
       const failure = h.provider.rethrowAfterRollback(
         { code: '42703' }, ['loanEpisodes'], 'test.write',
       );
-      await expect(failure).rejects.toMatchObject({ response: {
-        statusCode: 503, operation: 'test.write', diagnostic: 'SCHEMA_UNKNOWN',
-      } });
-      await failure.catch(error => {
-        expect(JSON.stringify(error.getResponse())).not.toContain('private');
-      });
+      await expect(failure).rejects.toMatchObject({ code: '42703' });
       expect((await known(h.provider)).bundles.loanEpisodes).toBe(true);
-      expect(h.query).toHaveBeenCalledTimes(3);
+      expect(h.query).toHaveBeenCalledOnce();
     },
   );
 
@@ -523,7 +555,7 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     },
   );
 
-  it('read uses confirmed partial capabilities and recovers hot after explicit invalidation', async () => {
+  it('read preserves confirmed partial capabilities', async () => {
     const h = setup({ tables: [], columns: [], constraints: [] });
     const primary = vi.fn().mockResolvedValue('new');
     const fallback = vi.fn().mockResolvedValue('old');
@@ -539,7 +571,6 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
       fallback.mock.calls[0]![0].capabilities['column:ejemplares.habilitado'],
     ).toBe(false);
     h.setMetadata(complete());
-    h.provider.invalidate();
     expect(
       await h.provider.read(
         'copyPhysicalState',
@@ -547,11 +578,11 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
         primary,
         fallback,
       ),
-    ).toBe('new');
+    ).toBe('old');
   });
 
   it.each(['42703', '42P01'])(
-    'read invalidates and verifies before fallback after %s',
+    'read propagates SQL failure without fallback after %s',
     async (code) => {
       const h = setup();
       const primary = vi.fn().mockImplementation(async () => {
@@ -562,11 +593,10 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
         expect(h.query).toHaveBeenCalledTimes(2);
         return 'legacy';
       });
-      expect(
-        await h.provider.read('loanClosure', 'history', primary, fallback),
-      ).toBe('legacy');
+      await expect(h.provider.read('loanClosure', 'history', primary, fallback)).rejects.toMatchObject({ cause: { code } });
       expect(primary).toHaveBeenCalledOnce();
-      expect(fallback).toHaveBeenCalledOnce();
+      expect(fallback).not.toHaveBeenCalled();
+      expect(h.query).toHaveBeenCalledOnce();
     },
   );
 
@@ -578,21 +608,19 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     await expect(
       h.provider.read('loanClosure', 'history', primary, fallback),
     ).rejects.toBe(error);
-    expect(primary).toHaveBeenCalledTimes(2);
+    expect(primary).toHaveBeenCalledOnce();
     expect(fallback).not.toHaveBeenCalled();
   });
 
-  it('native sqlState envelopes retry successfully without entering fallback', async () => {
+  it('native sqlState envelopes do not retry', async () => {
     const h = setup();
     const primary = vi
       .fn()
       .mockRejectedValueOnce({ sqlState: '42703' })
       .mockResolvedValue('recovered');
     const fallback = vi.fn();
-    expect(
-      await h.provider.read('loanClosure', 'history', primary, fallback),
-    ).toBe('recovered');
-    expect(primary).toHaveBeenCalledTimes(2);
+    await expect(h.provider.read('loanClosure', 'history', primary, fallback)).rejects.toMatchObject({ sqlState: '42703' });
+    expect(primary).toHaveBeenCalledOnce();
     expect(fallback).not.toHaveBeenCalled();
   });
 
@@ -625,7 +653,7 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     },
   );
 
-  it('unknown initial metadata or unknown revalidation never enables fallback', async () => {
+  it('read failures never revalidate or enable fallback', async () => {
     const h = setup();
     const primary = vi.fn().mockImplementation(async () => {
       h.query.mockRejectedValueOnce({ code: '42501' });
@@ -634,12 +662,12 @@ describe('schema capabilities: native PostgreSQL catalog plans, offline', () => 
     const fallback = vi.fn();
     await expect(
       h.provider.read('loanClosure', 'history', primary, fallback),
-    ).rejects.toMatchObject({ response: { diagnostic: 'SCHEMA_UNKNOWN' } });
+    ).rejects.toMatchObject({ code: '42P01' });
     h.query.mockRejectedValueOnce(new Error('network'));
     await expect(
       h.provider.read('loanClosure', 'history', primary, fallback),
-    ).rejects.toMatchObject({ response: { diagnostic: 'SCHEMA_UNKNOWN' } });
-    expect(primary).toHaveBeenCalledOnce();
+    ).rejects.toMatchObject({ code: '42P01' });
+    expect(primary).toHaveBeenCalledTimes(2);
     expect(fallback).not.toHaveBeenCalled();
   });
 });

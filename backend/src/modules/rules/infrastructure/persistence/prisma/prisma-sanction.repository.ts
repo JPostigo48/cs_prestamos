@@ -1,9 +1,10 @@
-import { lockLoanInventory } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
+import { lockLoanAdministration } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+import { assertCirculationScope, lockCirculationScope } from '../../../../loans/infrastructure/integration/loan-operation-scope.js';
 import { lockPublishedLoanPolicy } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import { copyTrustAllowed } from '../../../../loans/infrastructure/integration/loan-trust-access.js';
 import { releaseReservedCopy } from '../../../../loans/infrastructure/integration/release-reserved-copy.js';
 import { hasEffectiveUserRestriction } from './effective-user-restriction.js';
-import { assertLoanSchema, loanSchemaTransaction, requireLoanColumns, SANCTION_OPERATION_SCHEMA } from '../../../../loans/infrastructure/loan-schema.js';
+import { assertLoanSchema, loanSchemaTransaction, scopedLoanTransaction, requireLoanColumns, SANCTION_OPERATION_SCHEMA } from '../../../../loans/infrastructure/loan-schema.js';
 import type { KnownSchemaCapabilities } from '../../../../../shared/infrastructure/prisma/schema-capabilities.js';
 import {
   BadRequestException,
@@ -74,6 +75,10 @@ function payload(value: string | null): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+export class RestrictionPolicyConflict extends ConflictException {
+  readonly diagnostic = 'CURRENT_RESTRICTION_POLICY_INDETERMINATE';
 }
 
 @Injectable()
@@ -404,9 +409,11 @@ export class PrismaSanctionRepository implements SanctionRepository {
   }
 
   async suspend(data: SuspendUserData): Promise<SanctionDetail> {
-    return loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'sanctions.suspend', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+    return scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'sanctions.suspend', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
       const user = await this.lockUser(data.userId, tx);
+      await lockCirculationScope(this.prisma, tx, data.userId);
       const fingerprint = JSON.stringify({
         ruleId: data.ruleId,
         reason: data.reason,
@@ -442,9 +449,9 @@ export class PrismaSanctionRepository implements SanctionRepository {
       }
       const rules = await tx.query(
         this.prisma.sql.public.reglas_uso
-          .update({ id: data.ruleId })
+          .select('id', 'versionVigenteId')
           .where((r, f) => f.eq(r.id, data.ruleId))
-          .returning('id', 'versionVigenteId')
+          .limit(1)
           .build(),
       );
       const rule = rules[0];
@@ -452,16 +459,12 @@ export class PrismaSanctionRepository implements SanctionRepository {
         throw new NotFoundException('Regla activa no encontrada.');
       const versions = await tx.query(
         this.prisma.sql.public.versiones_regla
-          .update({ id: rule.versionVigenteId })
+          .select(
+            'id', 'descripcion', 'penalizacionPorcentual', 'tipoSuspension', 'diasSuspension',
+          )
           .where((r, f) => f.eq(r.id, rule.versionVigenteId!))
           .where((r, f) => f.eq(r.estado, 'ACTIVA'))
-          .returning(
-            'id',
-            'descripcion',
-            'penalizacionPorcentual',
-            'tipoSuspension',
-            'diasSuspension',
-          )
+          .limit(1)
           .build(),
       );
       const version = versions[0];
@@ -602,6 +605,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
         },
         now,
       );
+      this.prisma.recordDeadline?.(tx, 'user', data.userId);
       return (await this.detail(sanction.id, tx))!;
     });
   }
@@ -612,40 +616,33 @@ export class PrismaSanctionRepository implements SanctionRepository {
     userId: string,
     reason: string,
     now: Date,
+    reservationId?: string,
   ) {
     await assertLoanSchema(this.prisma, ['copyPhysicalState'], 'reservations.releaseForSanction', tx);
-    await lockLoanInventory(this.prisma, tx);
     const suspended = await hasEffectiveUserRestriction(
       this.prisma,
       tx,
       userId,
       now,
     );
-    const candidates = await tx.query(
-      this.prisma.sql.public.reservas
+    let query = this.prisma.sql.public.reservas
         .select('id', 'ejemplarId', 'fechaRecogida')
         .where((r, f) => f.eq(r.usuarioId, userId))
-        .where((r, f) => f.eq(r.estado, 'CONFIRMADA'))
-        .build(),
-    );
+        .where((r, f) => f.eq(r.estado, 'CONFIRMADA'));
+    if (reservationId) query = query.where((r, f) => f.eq(r.id, reservationId));
+    const candidates = await tx.query(query.build());
+    assertCirculationScope(tx, userId, candidates.map(r => r.ejemplarId));
     const reservations = [];
     const categoryCache = new Map<string, boolean | null>();
-    if (!suspended && candidates.length)
-      await lockPublishedLoanPolicy(this.prisma, tx);
+    // La guardia de publicación la adquiere el dueño de la UoW antes de filas/FK.
     for (const candidate of candidates
       .filter((r) => r.fechaRecogida === null)
       .sort((a, b) => a.id.localeCompare(b.id))) {
       if (!suspended) {
-        if (
-          (await copyTrustAllowed(
-            this.prisma,
-            tx,
-            userId,
-            candidate.ejemplarId,
-            categoryCache,
-          )) !== false
-        )
-          continue;
+        const allowed = await copyTrustAllowed(this.prisma, tx, userId, candidate.ejemplarId, categoryCache);
+        if (allowed === null && reservationId)
+          throw new RestrictionPolicyConflict('No es posible comprobar la política vigente de la reserva.');
+        if (allowed !== false) continue;
       }
       reservations.push(candidate);
     }
@@ -666,6 +663,8 @@ export class PrismaSanctionRepository implements SanctionRepository {
       ...new Set(reservations.map((r) => r.ejemplarId)),
     ].sort())
       await releaseReservedCopy(this.prisma, tx, copyId);
+    for (const reservation of reservations)
+      this.prisma.recordDeadline?.(tx, 'reservation', reservation.id);
     if (reservations.length)
       await tx.query(
         this.prisma.sql.public.auditorias_usuario
@@ -693,7 +692,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
     actor: AuditActor,
   ): Promise<SanctionDetail> {
     return loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'sanctions.lift', async (tx) => {
-      await lockLoanInventory(this.prisma, tx);
+      await lockLoanAdministration(this.prisma, tx, 'shared');
       const initial = (
         await tx.query(
           this.sanctions()
@@ -771,6 +770,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
         now,
       );
       await this.rechain(tx, row.usuarioId, id, now, actor, resolution);
+      this.prisma.recordDeadline?.(tx, 'user', row.usuarioId);
       return (await this.detail(id, tx))!;
     });
   }

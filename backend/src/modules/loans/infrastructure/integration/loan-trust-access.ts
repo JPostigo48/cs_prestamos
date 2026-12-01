@@ -1,6 +1,7 @@
 import type { PrismaService } from '../../../../shared/infrastructure/prisma/prisma.service.js';
 import { PrismaInventoryRepository } from '../../../inventory/infrastructure/persistence/prisma/prisma-inventory.repository.js';
 import { categoryTrustAccess } from '../../../rules/domain/category-trust-access.js';
+import type { OfficialPolicyContext } from './official-policy-context.js';
 
 type Runtime = Pick<ReturnType<PrismaService['client']['runtime']>, 'query'>;
 
@@ -11,6 +12,7 @@ export async function copyTrustAllowed(
   userId: string,
   copyId: string,
   categoryCache?: Map<string, boolean | null>,
+  policyContext?: OfficialPolicyContext,
 ) {
   const users = await tx.query(
     prisma.sql.public.usuarios
@@ -39,7 +41,7 @@ export async function copyTrustAllowed(
   const categoryId = resources[0].categoriaId;
   // Solo vive durante una evaluación bajo locks de usuario/publicación.
   if (categoryCache?.has(categoryId)) return categoryCache.get(categoryId)!;
-  const configuration = await new PrismaInventoryRepository(prisma)
+  const configuration = policyContext ? await policyContext.category(categoryId) : await new PrismaInventoryRepository(prisma)
     .forTransaction(tx)
     .getCategoryPolicies(categoryId);
   if (!configuration.eligibleForNewOperations) {

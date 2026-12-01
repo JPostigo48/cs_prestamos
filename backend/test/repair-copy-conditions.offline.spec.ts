@@ -209,7 +209,7 @@ describe('correctivo ALL APTO offline', () => {
       ),
       'utf8',
     );
-    const updates = source.match(/UPDATE[\s\S]*?RETURNING 1/g);
+    const updates = source.replace(/\r\n/g, '\n').match(/UPDATE[\s\S]*?RETURNING 1/g);
     expect(updates).toEqual([
       'UPDATE public.ejemplares SET "condicionFisica" = ${\'APTO\'}\n                  WHERE "condicionFisica" IS DISTINCT FROM ${\'APTO\'}\n                  RETURNING 1',
     ]);

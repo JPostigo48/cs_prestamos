@@ -11,9 +11,9 @@ export async function releaseReservedCopy(
   const copy = (
     await tx.query(
       prisma.sql.public.ejemplares
-        .update({ id: copyId })
+        .select('id', 'recursoId', 'estado', 'condicionFisica', 'habilitado')
         .where((r, f) => f.eq(r.id, copyId))
-        .returning('id', 'recursoId', 'estado', 'condicionFisica', 'habilitado')
+        .limit(1)
         .build(),
     )
   )[0];

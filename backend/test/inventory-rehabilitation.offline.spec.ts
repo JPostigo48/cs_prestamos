@@ -97,11 +97,16 @@ function fixture(extra = {}) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('rehabilitación con repositorio productivo y transacciones en memoria, sin PostgreSQL', () => {
-  it('adquiere barrera global de inventario antes de filas de rehabilitación', async () => {
+  it('adquiere guardia compartida y padres SHARE antes de escribir el ejemplar', async () => {
     const f = fixture();
     await f.rehabilitate();
     const firstWrite = f.db.calls.findIndex((p) => p.operation === 'update');
-    expect(f.db.calls.slice(0, firstWrite).some((p) => p.text?.includes('SHARE ROW EXCLUSIVE MODE NOWAIT'))).toBe(true);
+    const before = f.db.calls.slice(0, firstWrite).map(p => p.text ?? '');
+    expect(before.some(text => text.includes('pg_advisory_xact_lock_shared'))).toBe(true);
+    expect(before.some(text => text.includes('FROM public.categorias_recurso') && text.includes('FOR SHARE'))).toBe(true);
+    expect(before.some(text => text.includes('FROM public.recursos') && text.includes('FOR SHARE'))).toBe(true);
+    expect(before.some(text => text.includes('FROM public.ejemplares') && text.includes('FOR NO KEY UPDATE'))).toBe(true);
+    expect(before.some(text => text.includes('SHARE ROW EXCLUSIVE MODE NOWAIT'))).toBe(false);
   });
   it.each([null, ...physicalConditions])(
     'exige verificación desde retenido con condición %s; conserva sanciones y confianza',
@@ -374,7 +379,10 @@ describe('rehabilitación con repositorio productivo y transacciones en memoria,
           habilitado: condition !== 'DISABLED',
         });
         const repo = new PrismaReservationRepository(f.prisma);
-        vi.spyOn(repo, 'expire').mockResolvedValue([]);
+        // El doble clona Temporal al construir la fixture; restituir instantes
+        // válidos para la comprobación focalizada por ID.
+        f.db.rows('reservas')[0]!.fechaSolicitada = instant(now.getTime() - 60_000);
+        f.db.rows('reservas')[0]!.fechaLimiteRecogida = instant(now.getTime() + 3_600_000);
         await expect(
           operation === 'create'
             ? repo.create({

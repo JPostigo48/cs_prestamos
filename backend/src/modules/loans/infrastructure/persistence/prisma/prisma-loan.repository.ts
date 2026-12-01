@@ -290,8 +290,13 @@ export class PrismaLoanRepository implements LoanRepository {
   }
 
   async findOverdue(at: Date): Promise<Loan[]> {
-    const active = await this.findActive();
-    return active.filter((loan) => loan.endsAt < at);
+    const rows = await this.runtime().query(
+      this.loanSelect()
+        .where((row, f) => f.eq(row.estado, 'ACTIVO'))
+        .where((row, f) => f.lt(row.fechaFin, this.instant(at)))
+        .build(),
+    );
+    return this.withReturns(rows);
   }
 
   async hasOverlappingLoan(
@@ -300,16 +305,15 @@ export class PrismaLoanRepository implements LoanRepository {
     endsAt: Date,
   ): Promise<boolean> {
     const rows = await this.runtime().query(
-      this.loanSelect()
+      this.prisma.sql.public.prestamos.select('id')
         .where((row, fns) => fns.eq(row.ejemplarId, copyId))
+        .where((row, fns) => fns.in(row.estado, ['ACTIVO', 'PLANIFICADO']))
+        .where((row, fns) => fns.lt(row.fechaInicio, this.instant(endsAt)))
+        .where((row, fns) => fns.gt(row.fechaFin, this.instant(startsAt)))
+        .limit(1)
         .build(),
     );
-    return rows.some(
-      (row: any) =>
-        (row.estado === 'ACTIVO' || row.estado === 'PLANIFICADO') &&
-        instantToDate(row.fechaInicio).getTime() < endsAt.getTime() &&
-        instantToDate(row.fechaFin).getTime() > startsAt.getTime(),
-    );
+    return rows.length > 0;
   }
 
   closeLoan(data: CloseLoanData): Promise<Loan> {

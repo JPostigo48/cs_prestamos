@@ -19,18 +19,18 @@ export function settingsUnavailable(): ServiceUnavailableException {
   );
 }
 
-/** Misma fila bloqueada por PATCH y por creación; se mantiene estable hasta commit. */
+/** La creación comparte lectura estable hasta commit; PATCH conserva exclusión. */
 export async function readReservationSettings(
   prisma: PrismaService,
   tx: Runtime,
-  lock = false,
+  lock: false | 'share' | 'exclusive' = false,
 ) {
   try {
     if (lock)
       await tx.query(
-        prisma.client.raw.sql`
-      SELECT id FROM public.configuracion_reservas WHERE id = 1 FOR UPDATE
-    `
+        (lock === 'share'
+          ? prisma.client.raw.sql`SELECT id FROM public.configuracion_reservas WHERE id = 1 FOR SHARE`
+          : prisma.client.raw.sql`SELECT id FROM public.configuracion_reservas WHERE id = 1 FOR UPDATE`)
           .returnsRow({})
           .build(),
       );
@@ -69,7 +69,7 @@ export class PrismaReservationSettingsRepository implements ReservationSettingsR
     validateSettingsPatch(patch);
     try {
       return await this.prisma.client.transaction(async (tx) => {
-        const before = await readReservationSettings(this.prisma, tx, true);
+        const before = await readReservationSettings(this.prisma, tx, 'exclusive');
         const after = {
           ...before,
           pickupWaitMinutes:

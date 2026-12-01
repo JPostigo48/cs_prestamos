@@ -239,8 +239,8 @@ describe('F04/F05/F11/F12 HTTP and production repositories; isolated in-memory t
     for (const table of ['reservas', 'sanciones', 'apelaciones'])
       for (const row of db.rows(table))
         for (const [key, value] of Object.entries(row))
-          if (value instanceof Date)
-            row[key] = Temporal.Instant.from(value.toISOString());
+          if (Object.prototype.toString.call(value) === '[object Date]')
+            row[key] = Temporal.Instant.from((value as Date).toISOString());
     repo = new PrismaSanctionRepository(db as unknown as PrismaService);
     jwt = new JwtTokenAdapter();
     Reflect.defineMetadata(

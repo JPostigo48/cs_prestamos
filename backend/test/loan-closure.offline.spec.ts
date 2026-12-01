@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import request from 'supertest';
 import type { PrismaService } from '../src/shared/infrastructure/prisma/prisma.service.js';
+import { LoanInventoryContentionException } from '../src/shared/infrastructure/prisma/lock-loan-inventory.js';
 import { inMemoryPrisma } from './helpers/in-memory-prisma.js';
 import { categoryPolicyFixture } from './helpers/category-policy-fixture.js';
 import { PrismaLoanRepository } from '../src/modules/loans/infrastructure/persistence/prisma/prisma-loan.repository.js';
@@ -165,13 +166,13 @@ function holdInventoryBarrier(db: ReturnType<typeof inMemoryPrisma>) {
     if (held) {
       return work({
         query: async (plan) => {
-          if (plan.operation === 'metadata') return db.client.runtime().query(plan);
-          expect(plan.operation).toBe('lock');
-          expect(plan.text).toContain('SHARE ROW EXCLUSIVE MODE NOWAIT');
+           if (plan.operation === 'metadata') return db.client.runtime().query(plan);
+           if (plan.operation !== 'update' || plan.table !== 'usuarios')
+             return db.client.runtime().query(plan);
           db.calls.push(plan);
           failures++;
           rejected();
-          throw new Error('query failed', { cause: { code: '55P03' } });
+           throw new LoanInventoryContentionException('Usuario ocupado');
         },
       });
     }
@@ -181,7 +182,7 @@ function holdInventoryBarrier(db: ReturnType<typeof inMemoryPrisma>) {
         work({
           query: async (plan) => {
             const rows = await tx.query(plan);
-            if (first && plan.operation === 'lock') {
+             if (first && plan.operation === 'update' && plan.table === 'usuarios') {
               first = false;
               acquired();
               await gate;
@@ -406,9 +407,7 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
     db.rows('prestamos')[0]!.fechaInicio = instant(
       new Date(now.getTime() - 48 * 3600000),
     );
-    db.rows('prestamos')[0]!.fechaFin = instant(
-      new Date(now.getTime() - 4 * 3600000),
-    );
+    db.rows('prestamos')[0]!.fechaFin = instant(now);
     db.rows('reservas').push({
       id: uuid(50),
       usuarioId: userId,
@@ -444,7 +443,18 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
       estado: 'CONFIRMADA',
       fechaRecogida: null,
     });
+    const runtime = db.client.runtime();
+    const query = runtime.query.bind(runtime);
+    const afterWait = new Date(now.getTime() + 4 * 3600000);
+    vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
+      if (plan.text?.includes('FROM public.ejemplares WHERE') &&
+          plan.text.includes('FOR NO KEY UPDATE') &&
+          plan.values?.[0] === JSON.stringify([copyId, uuid(51), uuid(53)].sort()))
+        vi.setSystemTime(afterWait);
+      return query(plan);
+    });
     const result = await loans.closeLoan(command());
+    expect(result.closure!.effectiveAt).toBe(afterWait.toISOString());
     expect(result.reward).toMatchObject({
       eligible: false,
       reason: 'MORA',
@@ -463,16 +473,9 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
     expect(db.rows('reservas')[0]!.estado).toBe('CANCELADA');
     expect(db.rows('reservas')[1]!.estado).toBe('CANCELADA');
     const firstWrite = db.calls.findIndex((p) => p.operation === 'update');
-    expect(
-      db.calls
-        .slice(0, firstWrite)
-        .some(
-          (p) =>
-            p.text?.includes(
-              'public.categorias_recurso, public.recursos, public.ejemplares',
-            ) && p.text.includes('SHARE ROW EXCLUSIVE MODE NOWAIT'),
-        ),
-    ).toBe(true);
+    expect(db.calls.slice(0, firstWrite).some(p => p.text?.includes('pg_advisory_xact_lock_shared'))).toBe(true);
+    expect(db.calls.some(p => p.text?.includes('public.categorias_recurso') && p.text.includes('FOR SHARE'))).toBe(true);
+    expect(db.calls.some(p => p.text?.includes('SHARE ROW EXCLUSIVE MODE NOWAIT'))).toBe(false);
     expect(db.calls.some((p) => p.table === 'aceptaciones_terminos')).toBe(
       false,
     );
@@ -614,6 +617,12 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
         (result) => ({ result }),
         (error: unknown) => ({ error }),
       );
+      if (change === 'loan') {
+        expect(await second).toMatchObject({ error: { status: 404 } });
+        barrier.release();
+        await first;
+        return;
+      }
       await barrier.contended;
       barrier.release();
       const original = await first;
@@ -639,9 +648,8 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
     },
   );
 
-  it.each(['inventario', 'publicacion'])(
-    'agota cinco transacciones por contención de %s: 503 sin efectos parciales',
-    async (phase) => {
+  it('agota cinco transacciones por contención del scope: 503 sin efectos parciales',
+    async () => {
       const { db, loans } = setup();
       const tx = vi.spyOn(db.client, 'transaction');
       const runtime = db.client.runtime();
@@ -649,11 +657,7 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
       let failures = 0;
       vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
         if (
-          plan.text?.includes(
-            phase === 'inventario'
-              ? 'public.categorias_recurso'
-              : 'public.reglas_uso',
-          )
+           plan.text?.includes('public.categorias_recurso') && plan.text.includes('FOR SHARE')
         ) {
           failures++;
           throw Object.assign(new Error('lock unavailable'), { code: '55P03' });
@@ -666,7 +670,8 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
       expect(failures).toBe(5);
       expect(tx).toHaveBeenCalledTimes(5);
       expect(
-        db.calls.every((p) => ['select', 'lock'].includes(p.operation)),
+        db.calls.every((p) => ['select', 'lock'].includes(p.operation) ||
+          (p.operation === 'update' && p.table === 'usuarios' && !Array.isArray(p.data) && p.data?.id === userId)),
       ).toBe(true);
       expect(db.rows('usuarios')[0]!.confianza).toBe('80.00');
       expect(db.rows('prestamos')[0]!.estado).toBe('ACTIVO');
@@ -688,7 +693,7 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
     const query = runtime.query.bind(runtime);
     let failures = 0;
     vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
-      if (plan.operation === 'lock' && failures < 2) {
+      if (plan.text?.includes('public.categorias_recurso') && plan.text.includes('FOR SHARE') && failures < 2) {
         failures++;
         throw Object.assign(new Error('busy'), { code: '55P03' });
       }
@@ -721,8 +726,10 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
           return await work({
             query: async (plan) => {
               if (plan.operation === 'metadata') return db.client.runtime().query(plan);
-              expect(plan.operation).toBe('lock');
-              throw Object.assign(new Error('busy'), { code: '55P03' });
+               if (plan.text?.includes('pg_advisory_xact_lock_shared')) return [];
+               if (plan.text?.includes('FROM public.categorias_recurso') && plan.text.includes('FOR SHARE'))
+                 throw Object.assign(new Error('busy'), { code: '55P03' });
+               return db.client.runtime().query(plan);
             },
           });
         } finally {
@@ -740,7 +747,8 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
         });
       expect(attempts).toBe(5);
       expect(db.rows('ejemplares')[0]!.estado).toBe('RESERVADO');
-      expect(db.calls.every((p) => p.operation === 'select')).toBe(true);
+      expect(db.calls.every((p) => p.operation === 'select' || p.operation === 'lock' ||
+        (p.operation === 'update' && p.table === 'usuarios' && !Array.isArray(p.data) && p.data?.id === userId))).toBe(true);
     },
   );
 
@@ -763,8 +771,51 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
     expect(db.rows('ejemplares')[0]!.estado).toBe('RESERVADO');
   });
 
+  it.each(['same', 'actor', 'body'] as const)(
+    'replay vacío antes de esperar al titular: %s recupera el resultado o responde 409',
+    async (variant) => {
+      const { db, loans } = setup();
+      const first = await loans.closeLoan(command());
+      const runtime = db.client.runtime();
+      const query = runtime.query.bind(runtime);
+      let readsBeforeWait = 0;
+      let waited = false;
+      vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
+        if (plan.table === 'usuarios' && plan.operation === 'update' &&
+            !Array.isArray(plan.data) && plan.data?.id === userId)
+          waited = true;
+        if (!waited && plan.table === 'cierres_prestamo' && plan.operation === 'select') {
+          readsBeforeWait++; // El resultado solo se hace visible al volver del lock.
+          return [];
+        }
+        return query(plan);
+      });
+      const data = command();
+      if (variant === 'actor') data.actor = { ...actor, accountId: uuid(60) };
+      if (variant === 'body' && 'inspection' in data) data.observation = 'otro cuerpo';
+      const before = db.calls.length;
+      if (variant === 'same') expect(await loans.closeLoan(data)).toEqual(first);
+      else await expect(loans.closeLoan(data)).rejects.toBeInstanceOf(ConflictException);
+      expect(readsBeforeWait).toBe(2);
+      expect(waited).toBe(true);
+      expect(db.calls.slice(before).some((p) => p.table === 'prestamos' && p.operation === 'update')).toBe(false);
+      expect(db.rows('cierres_prestamo')).toHaveLength(1);
+      expect(db.rows('devoluciones')).toHaveLength(1);
+    },
+  );
+
+  it('coteja UUID canónicos de PostgreSQL sin normalizar IDs opacos del doble', async () => {
+    const { db, loans } = setup();
+    const original = await loans.closeLoan(command());
+    const row = db.rows('cierres_prestamo')[0]!;
+    row.prestamoId = loanId.toUpperCase();
+    row.actor = { accountId: actor.accountId.toUpperCase(), userId: actor.userId.toUpperCase() };
+    expect(await loans.closeLoan(command())).toEqual(original);
+    expect(db.rows('cierres_prestamo')).toHaveLength(1);
+  });
+
   it.each(['40P01', '40001', '08006', 'unknown', 'conflict'])(
-    'no reintenta ni disfraza error genuino de barrera %s',
+    'solo reintenta aborto acreditado de barrera %s',
     async (code) => {
       const { db, loans } = setup();
       const transaction = vi.spyOn(db.client, 'transaction');
@@ -779,7 +830,7 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
         return query(plan);
       });
       await expect(loans.closeLoan(command())).rejects.toBe(error);
-      expect(transaction).toHaveBeenCalledTimes(1);
+      expect(transaction).toHaveBeenCalledTimes(['40P01', '40001'].includes(code) ? 3 : 1);
       expect(db.rows('cierres_prestamo')).toHaveLength(0);
     },
   );
@@ -964,7 +1015,7 @@ describe('cierre integral offline: doble transaccional, NO aislamiento PostgreSQ
     });
     expect(policy.accessories[0]!.nombre).toBe('Cable histórico');
     expect(policy.damageOptions.every((p) => p.versionId === p.id)).toBe(true);
-    expect(db.calls.every((c) => c.operation === 'select')).toBe(true);
+    expect(db.calls.every((c) => c.operation === 'select' || c.operation === 'lock')).toBe(true);
   });
 
   it('GET responde 503 ante fallo de persistencia, sin escrituras', async () => {
@@ -1095,7 +1146,7 @@ describe('HTTP cierre: DTO whitelist y guards reales de roles, sin entorno ni DB
         .get(url('return-policy'))
         .set('x-test-role', role)
         .expect(200);
-    expect(context.db.calls.every((c) => c.operation === 'select')).toBe(true);
+    expect(context.db.calls.every((c) => c.operation === 'select' || c.operation === 'lock')).toBe(true);
     await request(app.getHttpServer())
       .get(`/loans/${uuid(999)}/return-policy`)
       .set('x-test-role', AccessRole.OPERATOR)

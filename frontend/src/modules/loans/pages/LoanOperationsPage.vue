@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { getActiveLoans, getOverdueLoans, type Loan } from '../api/loans-api'
+import { getSession } from '../../auth/api/auth-api'
 import { ArrowLeftRight, CalendarDays, Check, ClockAlert } from '@lucide/vue'
 import { useCopyDetails } from '../../inventory/useCopyDetails'
 import { useUserDetails } from '../../users/useUserDetails'
-import { useRemote } from '../../../shared/composables/useRemote'
+import { RECENT_READ_MS, useRemote } from '../../../shared/composables/useRemote'
 import { loanStatusLabel, operationMessage } from '../operation-presentation'
 import RemoteState from '../../../shared/components/RemoteState.vue'
 import ReturnLoanDialog from '../components/ReturnLoanDialog.vue'
@@ -22,13 +23,18 @@ const incidentLoan = ref<Loan | null>(null)
 const selectedLabel = ref('')
 const selectedHolder = ref('')
 const incidentLabel = ref('')
+let pickupRefreshSession: string | undefined
 function selectTab(next: typeof tab.value) {
   if (tab.value === next) return
+  const justPickedUp = next === 'active' && tab.value === 'pickups' && pickupRefreshSession === JSON.stringify(getSession())
+  pickupRefreshSession = undefined
   tab.value = next
   // Ambas listas se consultan al entrar para mantener sus conteos; al volver se revalida
   // solo la lista visible. El panel de entregas se monta al seleccionarlo.
   const list = next === 'active' ? active : next === 'overdue' ? overdue : null
-  if (list && !list.loading.value) void list.refresh()
+  if (!list || list.loading.value) return
+  // La recogida ya ordenó una lectura de Activos. No repetirla al seguir el aviso.
+  if (!justPickedUp || !list.isFresh(RECENT_READ_MS)) void list.refresh()
 }
 function selectLoan(loan: Loan) {
   selectedLabel.value = copyLabel(loan)
@@ -46,6 +52,10 @@ const users = useUserDetails(() => [...(active.data.value ?? []), ...(overdue.da
 function refreshLoans() {
   void active.refresh()
   void overdue.refresh()
+}
+function refreshAfterPickup() {
+  pickupRefreshSession = JSON.stringify(getSession())
+  refreshLoans()
 }
 function success() {
   notice.value = 'Cierre confirmado. El resultado y sus consecuencias están disponibles en el diálogo.'
@@ -98,7 +108,7 @@ onScopeDispose(() => {
     ><button :aria-pressed="tab === 'pickups'" @click="selectTab('pickups')"><CalendarDays :size="16" aria-hidden="true" /><span>Entregas de reservas</span></button>
   </div>
   <div v-if="tab === 'pickups'" data-reservations-panel>
-    <ReservationsPanel staff @changed="refreshLoans" />
+    <ReservationsPanel staff @changed="refreshAfterPickup" />
   </div>
   <p v-if="tab !== 'pickups' && (tab === 'active' ? overdue.error.value : active.error.value)" class="error" role="alert">
     La otra lista no pudo cargarse. Selecciónala para consultar el error y reintentar.

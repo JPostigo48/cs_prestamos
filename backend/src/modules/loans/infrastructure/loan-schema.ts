@@ -1,4 +1,6 @@
-import type { PrismaService } from '../../../shared/infrastructure/prisma/prisma.service.js';
+import { committedDeadlineTransaction, type PrismaService } from '../../../shared/infrastructure/prisma/prisma.service.js';
+import { canRetryLoanScope } from '../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+import { LoanInventoryContentionException } from '../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import {
   SchemaCapabilityUnavailableException,
   type SchemaCapabilityBundle,
@@ -71,11 +73,34 @@ export async function loanSchemaTransaction<T>(
 ): Promise<T> {
   await assertLoanSchema(prisma, bundles, operation);
   try {
-    return await prisma.client.transaction(async (tx) => {
-      await assertLoanSchema(prisma, bundles, operation, tx);
-      return work(tx);
-    });
+    return await committedDeadlineTransaction(prisma, work);
   } catch (error) {
     return prisma.schemaCapabilities.rethrowAfterRollback(error, bundles, operation);
+  }
+}
+
+/** Solo se repite una UoW cuya excepción nació dentro del callback: el driver
+ * rechazó su transacción y confirmó rollback. Nunca repetir un COMMIT incierto. */
+export async function scopedLoanTransaction<T>(
+  prisma: PrismaService,
+  bundles: readonly SchemaCapabilityBundle[],
+  operation: string,
+  work: (tx: SchemaCapabilityRuntime) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    let callbackError: unknown;
+    try {
+      return await loanSchemaTransaction(prisma, bundles, operation, async tx => {
+        try { return await work(tx); }
+        catch (error) { callbackError = error; throw error; }
+      });
+    } catch (error) {
+      if (error instanceof LoanInventoryContentionException || attempt >= 2 ||
+          // orm-family-sql repropaga la MISMA instancia tras rollback exitoso;
+          // RUNTIME.TRANSACTION_ROLLBACK_FAILED la conserva solo como cause.
+          error !== callbackError || !canRetryLoanScope(error, true) ||
+          // La contención NOWAIT sin aborto no prueba que sea seguro repetir.
+          (error as { code?: unknown }).code === '55P03') throw error;
+    }
   }
 }

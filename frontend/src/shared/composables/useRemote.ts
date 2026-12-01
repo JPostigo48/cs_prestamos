@@ -1,9 +1,17 @@
-import { onScopeDispose, ref, shallowRef, watch, type WatchSource } from 'vue'
+import { onScopeDispose, ref, shallowRef, toValue, watch, type WatchSource } from 'vue'
 import { ApiError } from '../api/client'
+
+// Solo para evitar ráfagas de lecturas en una vista montada, no es una caché de navegación.
+export const RECENT_READ_MS = 5_000
 
 export type RemoteErrorOptions = {
   /** Texto operativo del bloque para el 503 de capacidad; no usar datos del servidor. */
   capabilityMessage?: string
+}
+
+export type ReadContext = {
+  signal: AbortSignal
+  isCurrent: () => boolean
 }
 
 export function errorMessage(error: unknown, options: RemoteErrorOptions = {}): string {
@@ -24,6 +32,7 @@ export function useRemote<T>(
   source: WatchSource = () => true,
   immediate = true,
   errorOptions?: RemoteErrorOptions,
+  context?: ReadContext,
 ) {
   const data = shallowRef<T | null>(null)
   const error = ref('')
@@ -31,25 +40,48 @@ export function useRemote<T>(
   const loading = ref(false)
   let controller: AbortController | undefined
   let generation = 0
+  let disposed = false
+  let verified: { startedAt: number; source: unknown } | undefined
+  function isFresh(maxAgeMs: number, notBefore = -Infinity): boolean {
+    if (disposed || (context && !context.isCurrent()) || !verified || loading.value || error.value || !Object.is(verified.source, toValue(source))) return false
+    const age = Date.now() - verified.startedAt
+    return verified.startedAt >= notBefore && age >= 0 && age < maxAgeMs
+  }
+  function invalidate() {
+    generation++
+    controller?.abort()
+    verified = undefined
+    loading.value = false
+    error.value = ''
+    status.value = null
+    data.value = null
+  }
   async function refresh(): Promise<void> {
+    if (disposed || (context && !context.isCurrent())) return
     const current = ++generation
     controller?.abort()
-    controller = new AbortController()
+    const request = controller = new AbortController()
+    verified = undefined
+    const snapshot = { startedAt: Date.now(), source: toValue(source) }
     loading.value = true
     error.value = ''
     status.value = null
     data.value = null
     try {
-      const result = await load(controller.signal)
-      if (current === generation) data.value = result
+      const result = await load(request.signal)
+      if (current === generation && (!context || context.isCurrent())) {
+        verified = snapshot
+        data.value = result
+      }
     } catch (cause) {
-      if (current !== generation || controller.signal.aborted) return
+      if (current !== generation || request.signal.aborted || (context && !context.isCurrent())) return
       error.value = errorMessage(cause, errorOptions)
       status.value = cause instanceof ApiError ? cause.status : null
     } finally {
       if (current === generation) loading.value = false
     }
   }
+  context?.signal.addEventListener('abort', invalidate, { once: true })
   watch(
     source,
     () => {
@@ -58,8 +90,10 @@ export function useRemote<T>(
     { immediate },
   )
   onScopeDispose(() => {
+    context?.signal.removeEventListener('abort', invalidate)
+    disposed = true
     generation++
     controller?.abort()
   })
-  return { data, error, status, loading, refresh }
+  return { data, error, status, loading, refresh, isFresh }
 }

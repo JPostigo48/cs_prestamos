@@ -1,6 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { loanSchemaTransaction, APPEAL_OPERATION_SCHEMA } from '../../../../loans/infrastructure/loan-schema.js';
 import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { lockLoanAdministration } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
 import {
   instantToDate,
   nullableInstantToDate,
@@ -159,6 +160,7 @@ export class PrismaAppealRepository implements AppealRepository {
 
   async resolve(data: ResolveAppealData): Promise<Appeal> {
     return loanSchemaTransaction(this.prisma, APPEAL_OPERATION_SCHEMA, 'appeals.resolve', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
       const pending = (
         await tx.query(
           this.prisma.sql.public.apelaciones
@@ -211,6 +213,7 @@ export class PrismaAppealRepository implements AppealRepository {
           'La apelación ya fue resuelta o no existe.',
         );
       if (data.status === 'ACEPTADA') {
+        this.prisma.recordDeadline?.(tx, 'user', appeal.usuarioId);
         const sanctionQuery = this.prisma.sql.public.sanciones.select(
           'id',
           'usuarioId',

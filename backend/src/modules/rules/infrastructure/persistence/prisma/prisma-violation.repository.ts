@@ -12,8 +12,10 @@ import { SuspensionType } from '../../../domain/entities/usage-rule.js';
 import { Temporal } from 'temporal-polyfill/full';
 import { instantToDate } from '../../../../../shared/infrastructure/prisma/instant-to-date.js';
 import { PrismaSanctionRepository } from './prisma-sanction.repository.js';
-import { lockLoanInventory } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
-import { assertLoanSchema, loanSchemaTransaction, SANCTION_OPERATION_SCHEMA } from '../../../../loans/infrastructure/loan-schema.js';
+import { lockLoanAdministration } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+import { lockPublishedLoanPolicy } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
+import { lockCirculationScope } from '../../../../loans/infrastructure/integration/loan-operation-scope.js';
+import { assertLoanSchema, scopedLoanTransaction, SANCTION_OPERATION_SCHEMA } from '../../../../loans/infrastructure/loan-schema.js';
 import {
   ViolationRepository,
   type RegisterViolationData,
@@ -40,9 +42,11 @@ export class PrismaViolationRepository implements ViolationRepository {
     };
   }
   async createWithPenalty(data: RegisterViolationData): Promise<Violation> {
-    return loanSchemaTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'violations.register', (tx) =>
-      this.register(tx, data, new Date()),
-    );
+    return scopedLoanTransaction(this.prisma, SANCTION_OPERATION_SCHEMA, 'violations.register', async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      await lockPublishedLoanPolicy(this.prisma, tx);
+      return this.register(tx, data, new Date());
+    });
   }
 
   /** Puerto interno transaccional, sin exposición en el registro manual HTTP. */
@@ -60,7 +64,7 @@ export class PrismaViolationRepository implements ViolationRepository {
     registeredAt: Date,
   ): Promise<Violation> {
     await assertLoanSchema(this.prisma, SANCTION_OPERATION_SCHEMA, 'violations.register', tx);
-    await lockLoanInventory(this.prisma, tx);
+    await lockLoanAdministration(this.prisma, tx, 'shared');
     const users = await tx.query(
       this.prisma.sql.public.usuarios
         .update({ id: data.userId })
@@ -70,6 +74,7 @@ export class PrismaViolationRepository implements ViolationRepository {
     );
     const user = users[0];
     if (!user) throw new NotFoundException('Usuario no encontrado.');
+    await lockCirculationScope(this.prisma, tx, data.userId);
     const previousTrust = Number(user.confianza);
     if (
       !Number.isFinite(previousTrust) ||
@@ -201,6 +206,7 @@ export class PrismaViolationRepository implements ViolationRepository {
     await new PrismaSanctionRepository(this.prisma).cancelReservations(
       tx, data.userId, `Incumplimiento ${violation.id}`, registeredAt,
     );
+    this.prisma.recordDeadline?.(tx, 'user', data.userId);
     return violation;
   }
 

@@ -138,16 +138,15 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
   });
 
   it('saldo posterior a sync bajo lock, no el saldo previo, decide la categoría', async () => {
-    const { db, reservations, synchronizer } = setup();
+    const { db, reservations } = setup();
     db.rows('usuarios')[0]!.confianza = '55.00';
     db.rows('recursos')[0]!.categoriaId = electronics;
     db.rows('categorias_recurso').push({ id: electronics, activo: true });
-    const sync = synchronizer.synchronizeUser.bind(synchronizer);
+    const recheck = LoanOverdueSynchronizer.prototype.recheckLocked;
     vi.spyOn(
       LoanOverdueSynchronizer.prototype,
-      'synchronizeUser',
-    ).mockImplementation(async (id) => {
-      await sync(id);
+      'recheckLocked',
+    ).mockImplementation(async function (this: LoanOverdueSynchronizer, tx, id) {
       // Se cruza mora LIBROS después de la fase confirmada; 55 -> 35.
       db.rows('prestamos')[0]!.fechaInicio = instant(
         new Date(now.getTime() - 101 * day),
@@ -155,6 +154,7 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
       db.rows('prestamos')[0]!.fechaFin = instant(
         new Date(now.getTime() - 100 * day),
       );
+      return recheck.call(this, tx, id);
     });
     await expect(reservations.create(createData())).rejects.toBeInstanceOf(
       ConflictException,
@@ -167,24 +167,24 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
   it.each(['create', 'pickup'] as const)(
     'publicación B tras aceptación A deniega %s dentro de protección y conserva mora',
     async (operation) => {
-      const { db, reservations, synchronizer } = setup();
+      const { db, reservations } = setup();
       db.rows('prestamos')[0]!.fechaInicio = instant(
         new Date(now.getTime() - 101 * day),
       );
       db.rows('prestamos')[0]!.fechaFin = instant(
         new Date(now.getTime() - 100 * day),
       );
-      const sync = synchronizer.synchronizeUser.bind(synchronizer);
+      const recheck = LoanOverdueSynchronizer.prototype.recheckLocked;
       vi.spyOn(
         LoanOverdueSynchronizer.prototype,
-        'synchronizeUser',
-      ).mockImplementation(async (id) => {
-        await sync(id);
+        'recheckLocked',
+      ).mockImplementation(async function (this: LoanOverdueSynchronizer, tx, id) {
         db.rows('versiones_terminos').push({
           ...db.rows('versiones_terminos')[0],
           id: 'terms-B',
           numero: 2,
         });
+        return recheck.call(this, tx, id);
       });
       await expect(
         operation === 'create'
@@ -203,7 +203,7 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
           .some(
             (p) =>
               p.text?.includes('public.versiones_terminos') &&
-              p.text.includes('IN SHARE MODE NOWAIT'),
+              p.text.includes('IN SHARE MODE'),
           ),
       ).toBe(true);
     },
@@ -217,16 +217,25 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
         const { db, reservations } = setup();
         const runtime = db.client.runtime(),
           query = runtime.query.bind(runtime);
+        let waited = false;
         const spy = vi
           .spyOn(runtime, 'query')
           .mockImplementation(async (plan) => {
-            if (
-              plan.table === table &&
+            const locksReservation =
+              plan.table === 'reservas' &&
               plan.operation === 'update' &&
               !Array.isArray(plan.data) &&
-              plan.data?.id
-            )
+              plan.data?.id === 'reservation';
+            const locksCopy =
+              plan.text?.includes('FROM public.ejemplares WHERE') &&
+              plan.text.includes('FOR NO KEY UPDATE') &&
+              (JSON.parse(String(plan.values?.[0])) as string[]).includes(
+                'reserved-copy',
+              );
+            if (table === 'reservas' ? locksReservation : locksCopy) {
+              waited = true;
               vi.setSystemTime(new Date(now.getTime() + 60_001));
+            }
             return query(plan);
           });
         await expect(
@@ -234,9 +243,11 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
             ? reservations.pickup('reservation', now)
             : reservations.cancel({
                 reservationId: 'reservation',
+                userId: 'user',
                 cancelledAt: now,
               }),
         ).rejects.toBeInstanceOf(ConflictException);
+        expect(waited, `se alcanzó el bloqueo de ${table}`).toBe(true);
         expect(db.rows('reservas')[0]!.estado).toBe('VENCIDA');
         expect(db.rows('prestamos')).toHaveLength(1);
         expect(db.rows('incumplimientos')).toHaveLength(1);
@@ -279,6 +290,7 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
         } else
           await reservations.cancel({
             reservationId: 'reservation',
+            userId: 'user',
             cancelledAt: now,
           });
         expect(db.rows('ejemplares')[1]!.estado).toBe(
@@ -345,14 +357,16 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
         version.descripcion = JSON.stringify(metadata);
       }
     }
+    const beforeCreate = db.calls.length;
     await expect(
       reservations.create({ ...createData(), userId: 'healthy', copyId }),
     ).resolves.toMatchObject({ status: 'CONFIRMADA' });
-    const firstWrite = db.calls.findIndex((p) => p.operation === 'update');
+    const createCalls = db.calls.slice(beforeCreate);
+    const firstWrite = createCalls.findIndex((p) => p.operation === 'update');
     expect(
-      db.calls
+      createCalls
         .slice(0, firstWrite)
-        .some((p) => p.text?.includes('SHARE ROW EXCLUSIVE MODE NOWAIT')),
+        .some((p) => p.text?.includes('public.versiones_regla') && p.text.includes('IN SHARE MODE')),
     ).toBe(true);
   });
 
@@ -569,18 +583,15 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
     });
   });
 
-  it.each(['inventory', 'publication'])(
-    'contención de %s falla antes de escribir cualquier fila',
-    async (phase) => {
+  it('contención de publicación falla antes de escribir cualquier fila',
+    async () => {
       const { db, reservations } = setup();
       const runtime = db.client.runtime(),
         query = runtime.query.bind(runtime);
       vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
         if (
           plan.operation === 'lock' &&
-          plan.text?.includes(
-            phase === 'inventory' ? 'SHARE ROW EXCLUSIVE' : 'IN SHARE MODE',
-          )
+          plan.text?.includes('IN SHARE MODE')
         )
           throw Object.assign(new Error('simulated lock contention'), {
             code: '55P03',

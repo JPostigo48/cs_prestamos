@@ -267,7 +267,7 @@ describe('Seed transaccional real con constructor SQL en memoria', () => {
     });
     for (const [table, rows] of Object.entries(before))
       expect(db.rows(table)).toEqual(rows);
-    expect(db.calls.slice(cursor).every((p) => p.operation === 'select')).toBe(
+    expect(db.calls.slice(cursor).every((p) => p.operation === 'select' || p.text?.includes('LOCK TABLE') || p.text?.includes('pg_advisory_xact_lock_shared'))).toBe(
       true,
     );
     const stored = db

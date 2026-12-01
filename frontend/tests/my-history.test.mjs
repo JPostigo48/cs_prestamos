@@ -298,7 +298,8 @@ test('mi historial: un filtro sin resultados no borra los datos subyacentes', as
   } finally { app.unmount(); await flush() }
 })
 
-test('historial: carga visible sin clic y cancelar recarga ambas fuentes sin repetir la mutación', async () => {
+test('historial: carga visible sin clic y cancelar recarga reservas sin repetir préstamos recientes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   auth.saveSession(session())
   let releaseReservations, reads = 0, writes = 0, cancelled = false
   const reservation = { id: 'cancel-ux', userId: session().user.id, copyId: 'copy-ux', status: 'CONFIRMADA',
@@ -320,7 +321,7 @@ test('historial: carga visible sin clic y cancelar recarga ambas fuentes sin rep
     await event(find(app.root, 'button', 'Cancelar reserva'), 'click')
     await event(find(app.root, 'form'), 'submit')
     assert.equal(writes, 1)
-    assert.equal(reads, 4)
+    assert.equal(reads, 3)
     assert.match(text(app.root), /Reserva cancelada/)
   } finally { app.unmount(); releaseReservations?.() }
 })

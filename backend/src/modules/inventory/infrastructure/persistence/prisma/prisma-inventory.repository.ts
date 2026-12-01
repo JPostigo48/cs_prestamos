@@ -1,4 +1,4 @@
-import { lockLoanInventory } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
+import { lockGranularLoanScope, lockLoanAdministration, LoanScopeChangedError } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
 import {
   BadRequestException,
   ConflictException,
@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Temporal } from 'temporal-polyfill';
 import type { AuditActor } from '../../../../../shared/application/audit-actor.js';
-import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { committedDeadlineTransaction, PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
 import {
   SchemaCapabilityUnavailableException,
   type KnownSchemaCapabilities,
@@ -145,14 +145,30 @@ export class PrismaInventoryRepository extends InventoryRepository {
   }
 
   private async lockResource(runtime: QueryRuntime, resourceId: string) {
-    const rows = await runtime.query(
-      this.prisma.sql.public.recursos
-        .update({ updatedAt: Temporal.Now.instant() })
-        .where((row, fns) => fns.eq(row.id, resourceId))
-        .returning('id')
-        .build(),
-    );
-    if (!rows[0]) throw new NotFoundException('Recurso no encontrado.');
+    await this.scopeResource(runtime, resourceId);
+  }
+
+  private async scopeResource(runtime: QueryRuntime, resourceId: string, mode: 'reader' | 'writer' = 'writer', extraCategories: string[] = []) {
+    const resource = (await runtime.query(this.prisma.sql.public.recursos.select('id', 'categoriaId')
+      .where((r, f) => f.eq(r.id, resourceId)).limit(1).build()))[0];
+    if (!resource) throw new NotFoundException('Recurso no encontrado.');
+    await lockGranularLoanScope(this.prisma, runtime, {
+      copies: [], resources: [{ id: resourceId, categoryId: resource.categoriaId }],
+      categories: extraCategories, resourceMode: mode,
+    });
+    return resource;
+  }
+
+  private async scopeCopy(runtime: QueryRuntime, copyId: string) {
+    const copy = (await runtime.query(this.prisma.sql.public.ejemplares.select('id', 'recursoId')
+      .where((r, f) => f.eq(r.id, copyId)).limit(1).build()))[0];
+    if (!copy) throw new NotFoundException('Ejemplar no encontrado.');
+    const resource = (await runtime.query(this.prisma.sql.public.recursos.select('categoriaId')
+      .where((r, f) => f.eq(r.id, copy.recursoId)).limit(1).build()))[0];
+    if (!resource) throw new LoanScopeChangedError();
+    await lockGranularLoanScope(this.prisma, runtime, {
+      copies: [{ id: copyId, resourceId: copy.recursoId, categoryId: resource.categoriaId }],
+    });
   }
 
   async findResourceAccessories(
@@ -238,7 +254,9 @@ export class PrismaInventoryRepository extends InventoryRepository {
     resourceId: string,
     durationHours: number | null,
   ): Promise<void> {
-    const rows = await this.runtime().query(
+    return this.copyTransaction(async (runtime) => {
+    await this.scopeResource(runtime, resourceId);
+    const rows = await runtime.query(
       this.prisma.sql.public.recursos
         .update({ duracionPrestamoHoras: durationHours })
         .where((row, fns) => fns.eq(row.id, resourceId))
@@ -246,6 +264,7 @@ export class PrismaInventoryRepository extends InventoryRepository {
         .build(),
     );
     if (!rows[0]) throw new NotFoundException('Recurso no encontrado.');
+    });
   }
 
   async audited<T>(
@@ -254,8 +273,8 @@ export class PrismaInventoryRepository extends InventoryRepository {
     work: (repository: InventoryRepository) => Promise<T>,
   ): Promise<T> {
     try {
-      return await this.prisma.client.transaction(async (tx) => {
-        await lockLoanInventory(this.prisma, tx);
+      return await committedDeadlineTransaction(this.prisma, async (tx) => {
+        await lockLoanAdministration(this.prisma, tx, action === 'INVENTARIO_CATEGORIA_ELIMINADA' ? 'exclusive' : 'shared');
         const scoped = new PrismaInventoryRepository(this.prisma);
         scoped.transactionRuntime = tx;
         scoped.auditActor = actor;
@@ -295,8 +314,8 @@ export class PrismaInventoryRepository extends InventoryRepository {
   ): Promise<T> {
     return this.transactionRuntime
       ? work(this.transactionRuntime)
-      : this.prisma.client.transaction(async (tx) => {
-          await lockLoanInventory(this.prisma, tx);
+      : committedDeadlineTransaction(this.prisma, async (tx) => {
+          await lockLoanAdministration(this.prisma, tx, 'shared');
           return work(tx);
         });
   }
@@ -308,15 +327,11 @@ export class PrismaInventoryRepository extends InventoryRepository {
   ) {
     const rows = await runtime.query(
       this.prisma.sql.public.ejemplares
-        .update({ updatedAt: Temporal.Now.instant() })
-        .where((row, fns) => fns.eq(row.id, copyId))
-        .returning(
-          'id',
-          'recursoId',
-          'codigoInventario',
-          'estado',
-          ...this.physicalColumns(snapshot),
+        .select(
+          'id', 'recursoId', 'codigoInventario', 'estado', ...this.physicalColumns(snapshot),
         )
+        .where((row, fns) => fns.eq(row.id, copyId))
+        .limit(1)
         .build(),
     );
     if (!rows[0]) throw new NotFoundException('Ejemplar no encontrado.');
@@ -336,6 +351,7 @@ export class PrismaInventoryRepository extends InventoryRepository {
             'inventory.updateCopyDescription',
           )
         : await this.assertPhysicalState('inventory.updateCopy', runtime);
+      await this.scopeCopy(runtime, copyId);
       const copy = await this.lockCopy(runtime, copyId, snapshot);
       if (copy.estado === 'PRESTADO' || copy.estado === 'RESERVADO')
         throw new ConflictException(
@@ -372,23 +388,13 @@ export class PrismaInventoryRepository extends InventoryRepository {
           throw new ConflictException(
             'El ejemplar requiere habilitación administrativa explícita.',
           );
-        // Bloqueos en el mismo orden que reserva/recogida: ejemplar -> recurso -> categoría.
-        const resources = await runtime.query(
-          this.prisma.sql.public.recursos
-            .update({ updatedAt: Temporal.Now.instant() })
-            .where((r, f) => f.eq(r.id, copy.recursoId))
-            .returning('id', 'categoriaId', 'activo')
-            .build(),
-        );
+        // Los padres ya están retenidos en SHARE, antes del ejemplar.
+        const resources = await runtime.query(this.prisma.sql.public.recursos
+          .select('id', 'categoriaId', 'activo').where((r, f) => f.eq(r.id, copy.recursoId)).build());
         if (!resources[0]?.activo)
           throw new ConflictException('El recurso está inactivo o no existe.');
-        const categories = await runtime.query(
-          this.prisma.sql.public.categorias_recurso
-            .update({ updatedAt: Temporal.Now.instant() })
-            .where((r, f) => f.eq(r.id, resources[0]!.categoriaId))
-            .returning('id', 'activo')
-            .build(),
-        );
+        const categories = await runtime.query(this.prisma.sql.public.categorias_recurso
+          .select('id', 'activo').where((r, f) => f.eq(r.id, resources[0]!.categoriaId)).build());
         if (!categories[0]?.activo)
           throw new ConflictException(
             'La categoría está inactiva o no existe.',
@@ -488,6 +494,7 @@ export class PrismaInventoryRepository extends InventoryRepository {
     tiempoMaximoPrestamoHoras?: number;
   }) {
     return this.physicalWrite('inventory.createCategory', async (runtime) => {
+      await lockLoanAdministration(this.prisma, runtime, 'shared');
       const query = this.prisma.sql.public.categorias_recurso
         .insert([
           {
@@ -577,6 +584,8 @@ export class PrismaInventoryRepository extends InventoryRepository {
       tiempoMaximoPrestamoHoras: number;
     }>,
   ) {
+    return this.copyTransaction(async (runtime) => {
+    await lockGranularLoanScope(this.prisma, runtime, { copies: [], categories: [categoryId], categoryMode: 'writer' });
     const query = this.prisma.sql.public.categorias_recurso
       .update({
         ...(data.nombre !== undefined ? { nombre: data.nombre } : {}),
@@ -603,13 +612,16 @@ export class PrismaInventoryRepository extends InventoryRepository {
         'tiempoMaximoPrestamoHoras',
       )
       .build();
-    const rows = await this.runtime().query(query);
+    const rows = await runtime.query(query);
     return rows[0] ?? null;
+    });
   }
 
   async deleteCategory(categoryId: string) {
     try {
-      return await this.copyTransaction(async (runtime) => {
+      const deleteWithGuard = async (runtime: QueryRuntime) => {
+        // Exclusión excepcional ANTES de filas; cubre referencias JSON/texto sin FK.
+        await lockLoanAdministration(this.prisma, runtime, 'exclusive');
         // Las referencias JSON/texto no tienen FK. El bloqueo impide escritores
         // concurrentes entre la revalidación y el borrado; NOWAIT evita esperas
         // largas/deadlocks con circulación. No se usa una cascada destructiva.
@@ -664,7 +676,9 @@ export class PrismaInventoryRepository extends InventoryRepository {
             .build(),
         );
         return rows.length;
-      });
+      };
+      return this.transactionRuntime ? await deleteWithGuard(this.transactionRuntime)
+        : await committedDeadlineTransaction(this.prisma, deleteWithGuard);
     } catch (error) {
       const e = error as { code?: string; cause?: { code?: string } };
       if (
@@ -688,9 +702,11 @@ export class PrismaInventoryRepository extends InventoryRepository {
     const rules = await runtime.query(
       sql.reglas_uso.select('versionVigenteId').build(),
     );
-    const versions = await runtime.query(
-      sql.versiones_regla.select('id', 'estado').build(),
-    );
+    const versions = rules.length ? await runtime.query(
+      sql.versiones_regla.select('id', 'estado')
+        .where((r, f) => f.in(r.id, rules.map((rule) => rule.versionVigenteId).filter((id): id is string => id !== null)))
+        .build(),
+    ) : [];
     const active = new Set(
       versions
         .filter(
@@ -814,6 +830,10 @@ export class PrismaInventoryRepository extends InventoryRepository {
     descripcion?: string | null;
   }) {
     return this.physicalWrite('inventory.createResource', async (runtime) => {
+      await lockGranularLoanScope(this.prisma, runtime, { copies: [], categories: [data.categoriaId] });
+      const category = (await runtime.query(this.prisma.sql.public.categorias_recurso
+        .select('activo').where((r, f) => f.eq(r.id, data.categoriaId)).limit(1).build()))[0];
+      if (!category?.activo) throw new ConflictException('La categoría está inactiva o no existe.');
       const query = this.prisma.sql.public.recursos
         .insert([
           {
@@ -928,8 +948,7 @@ export class PrismaInventoryRepository extends InventoryRepository {
       return this.physicalWrite(
         'inventory.activateResource',
         async (runtime) => {
-          const scoped = this.forTransaction(runtime);
-          return scoped.writeResource(resourceId, data);
+          return this.forTransaction(runtime).writeResource(resourceId, data);
         },
       );
     }
@@ -945,6 +964,16 @@ export class PrismaInventoryRepository extends InventoryRepository {
       descripcion?: string | null;
     }>,
   ) {
+    return this.copyTransaction(async (runtime) => {
+    const previous = await this.scopeResource(runtime, resourceId, 'writer', data.categoriaId ? [data.categoriaId] : []);
+    if (data.categoriaId !== undefined || data.activo === true) {
+      const current = (await runtime.query(this.prisma.sql.public.recursos.select('categoriaId')
+        .where((r, f) => f.eq(r.id, resourceId)).limit(1).build()))[0];
+      const categoryId = data.categoriaId ?? current?.categoriaId;
+      const category = categoryId ? (await runtime.query(this.prisma.sql.public.categorias_recurso
+        .select('activo').where((r, f) => f.eq(r.id, categoryId)).limit(1).build()))[0] : undefined;
+      if (!category?.activo) throw new ConflictException('La categoría está inactiva o no existe.');
+    }
     const query = this.prisma.sql.public.recursos
       .update({
         ...(data.categoriaId !== undefined
@@ -968,18 +997,24 @@ export class PrismaInventoryRepository extends InventoryRepository {
         'updatedAt',
       )
       .build();
-    const rows = await this.runtime().query(query);
+    const rows = await runtime.query(query);
+    if (rows[0] && data.categoriaId !== undefined && previous.categoriaId !== rows[0].categoriaId)
+      this.prisma.recordDeadline?.(runtime, 'resource', resourceId);
     return rows[0] ?? null;
+    });
   }
 
   async deleteResource(resourceId: string) {
+    return this.copyTransaction(async (runtime) => {
+    await this.scopeResource(runtime, resourceId);
     const query = this.prisma.sql.public.recursos
       .delete()
       .where((row, fns) => fns.eq(row.id, resourceId))
       .returning('id')
       .build();
-    const rows = await this.runtime().query(query);
+    const rows = await runtime.query(query);
     return rows.length;
+    });
   }
 
   async countCopiesByResource(resourceId: string): Promise<number> {
@@ -1034,6 +1069,13 @@ export class PrismaInventoryRepository extends InventoryRepository {
     estado?: InventoryCopyStatus;
   }) {
     return this.physicalWrite('inventory.createCopy', async (runtime) => {
+      await this.scopeResource(runtime, data.recursoId, 'reader');
+      const resource = (await runtime.query(this.prisma.sql.public.recursos.select('activo', 'categoriaId')
+        .where((r, f) => f.eq(r.id, data.recursoId)).limit(1).build()))[0];
+      const category = resource && (await runtime.query(this.prisma.sql.public.categorias_recurso.select('activo')
+        .where((r, f) => f.eq(r.id, resource.categoriaId)).limit(1).build()))[0];
+      if (!resource?.activo || !category?.activo)
+        throw new ConflictException('El recurso o la categoría están inactivos.');
       const estado: InventoryCopyStatus = (data.estado ??
         'DISPONIBLE') as InventoryCopyStatus;
       const query = this.prisma.sql.public.ejemplares
@@ -1127,6 +1169,15 @@ export class PrismaInventoryRepository extends InventoryRepository {
 
   async markCopyAsLoaned(copyId: string) {
     return this.physicalWrite('inventory.markCopyAsLoaned', async (runtime) => {
+      await this.scopeCopy(runtime, copyId);
+      const copy = (await runtime.query(this.prisma.sql.public.ejemplares.select('recursoId')
+        .where((r, f) => f.eq(r.id, copyId)).limit(1).build()))[0];
+      const resource = copy && (await runtime.query(this.prisma.sql.public.recursos.select('categoriaId', 'activo')
+        .where((r, f) => f.eq(r.id, copy.recursoId)).limit(1).build()))[0];
+      const category = resource && (await runtime.query(this.prisma.sql.public.categorias_recurso.select('activo')
+        .where((r, f) => f.eq(r.id, resource.categoriaId)).limit(1).build()))[0];
+      if (!resource?.activo || !category?.activo)
+        throw new ConflictException('El recurso o la categoría están inactivos.');
       const query = this.prisma.sql.public.ejemplares
         .update({ estado: 'PRESTADO' })
         .where((row, fns) => fns.eq(row.id, copyId))

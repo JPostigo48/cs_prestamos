@@ -3,11 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { useRoute } from 'vue-router'
 import { ArrowLeft, CircleHelp, Clock } from '@lucide/vue'
 import { durationLabel, getAccessories, getCopies, getResource } from '../api/inventory-api'
-import { useRemote } from '../../../shared/composables/useRemote'
+import { RECENT_READ_MS, useRemote } from '../../../shared/composables/useRemote'
 import RemoteState from '../../../shared/components/RemoteState.vue'
 import ResourceHistory from '../../loans/components/ResourceHistory.vue'
 import ReservationDialog from '../../loans/components/ReservationDialog.vue'
-import { getSession } from '../../auth/api/auth-api'
+import { useSessionContext } from '../../auth/useSessionContext'
 import { isStaff } from '../../auth/access-policy'
 import { catalogDestination } from '../catalog-query'
 import { listReservations } from '../../loans/api/reservations-api'
@@ -18,26 +18,28 @@ import { isCopyEligibleForLoan } from '../api/copy-contracts'
 import { availabilityLabel, availabilityNotice, copyCondition, copyStatus, exampleCount, stockBreakdown } from '../inventory-presentation'
 const reserving = ref(false)
 const reservationChanged = ref(false)
-const session = getSession()!
+const context = useSessionContext()
+const { active: sessionActive, isCurrent: sameSession } = context
+const session = context.session!
 const route = useRoute()
 const id = computed(() => String(route.params.resourceId))
 const resource = useRemote((signal) => getResource(id.value, signal), id, true, {
   capabilityMessage: 'La disponibilidad del recurso no se puede comprobar en este momento.',
-})
+}, context)
 const copies = useRemote((signal) => getCopies(id.value, signal), id, true, {
   capabilityMessage: 'Los ejemplares de este recurso no se pueden consultar en este momento.',
-})
+}, context)
 const accessories = useRemote((signal) => getAccessories(id.value, signal), id, true, {
   capabilityMessage: 'Las partes y accesorios no se pueden consultar en este momento.',
-})
+}, context)
 // Keep the heading, independent sections and staff history mounted during a recheck.
 // The snapshot is never used to enable a reservation or present stale availability as current.
 const lastResource = shallowRef(resource.data.value)
 watch(resource.data, value => { if (value) lastResource.value = value }, { flush: 'sync' })
 const detail = computed(() => lastResource.value?.id === id.value ? lastResource.value : null)
 const verifiedCount = computed(() => resource.data.value?.compatibility?.capabilities.verifiedAvailability ? resource.data.value.availableCopies : null)
-const staff = isStaff(session.user.role)
-const userDetail = session.user.role === 'USUARIO'
+const staff = !!session && isStaff(session.user.role)
+const userDetail = session?.user.role === 'USUARIO'
 const backHintDismissed = ref(false)
 const currentResource = resource.data
 // The server can count physically eligible copies even when circulation is closed for the resource/category.
@@ -51,8 +53,8 @@ const stockFields = [
 ] as const
 const currentOperation = useRemote(async (signal) => {
   const [reservations, loans] = await Promise.all([
-    listReservations({ userId: session.user.id, status: 'CONFIRMADA', page: '1', limit: '1' }, signal),
-    getHistory(session.user.id, signal),
+    listReservations({ userId: session.user.id, status: 'CONFIRMADA', page: '1', limit: '1' }, signal, context.key),
+    getHistory(session.user.id, signal, context.key),
   ])
   if (!Array.isArray(loans) || loans.some((loan) => !validLoan(loan) || loan.userId !== session.user.id))
     throw new ApiError('No se pudo confirmar el estado de tus préstamos.', 0)
@@ -60,7 +62,7 @@ const currentOperation = useRemote(async (signal) => {
     reservation: reservations.total > 0,
     loan: loans.some((loan) => loan.status === 'ACTIVO' || loan.status === 'PLANIFICADO'),
   }
-}, id)
+}, id, true, undefined, context)
 const reservationBlockedMessage = computed(() => {
   if (resource.loading.value || copies.loading.value) return 'Comprobando los ejemplares para la reserva…'
   if (resource.error.value || copies.error.value) return 'No se pudo comprobar la disponibilidad para reservar.'
@@ -73,16 +75,16 @@ const reservationBlockedMessage = computed(() => {
   if (session.user.userType === 'ESTUDIANTE' && currentOperation.data.value.loan) return 'Ya tienes un préstamo activo o pendiente de entrega.'
   return ''
 })
-const canReserve = computed(() => !reservationBlockedMessage.value && resource.data.value?.available === true && resource.data.value.compatibility?.capabilities.verifiedAvailability === true
+const canReserve = computed(() => !reservationChanged.value && !reservationBlockedMessage.value && resource.data.value?.available === true && resource.data.value.compatibility?.capabilities.verifiedAvailability === true
   && !resource.loading.value && !resource.error.value && !copies.loading.value && !copies.error.value
   && !!copies.data.value?.some(isCopyEligibleForLoan))
 const reservationTrigger = shallowRef<HTMLElement | null>(null)
 async function openReservation(event: MouseEvent) {
-  if (!canReserve.value) return
+  if (reserving.value || !canReserve.value || !sameSession()) return
   const trigger = event.currentTarget as HTMLElement
   const currentId = id.value
-  await currentOperation.refresh()
-  if (id.value === currentId && canReserve.value) {
+  if (!currentOperation.isFresh(RECENT_READ_MS)) await currentOperation.refresh()
+  if (id.value === currentId && sameSession() && canReserve.value) {
     reservationTrigger.value = trigger
     reserving.value = true
   }
@@ -98,6 +100,7 @@ function onBlur() { leftView = true }
 function onReturn() {
   if (!leftView || document.hidden) return
   leftView = false
+  if (!sameSession()) return
   if (!currentOperation.loading.value) void currentOperation.refresh()
   // Keep the open form's options stable. Check stock once when it closes instead.
   if (reserving.value) deferredStockCheck = true
@@ -125,14 +128,17 @@ watch(id, () => {
   deferredStockCheck = false
 }, { flush: 'sync' })
 function reservationUpdated() {
-  reservationChanged.value = true
-  // A read started before the confirmed write cannot verify the new operation.
-  void currentOperation.refresh()
+  // El recibo ya tiene la respuesta del servidor. Si navega desde ahí, el destino
+  // lee sus datos. Si se queda, se invalida el detalle una sola vez al cerrar.
+  if (reserving.value && sameSession()) reservationChanged.value = true
 }
 function closeReservation() {
   reserving.value = false
+  if (!sameSession()) return
   if (reservationChanged.value) {
     reservationChanged.value = false
+    // No reutilizar una lectura que pudo haber empezado antes de la escritura.
+    void currentOperation.refresh()
     void copies.refresh()
     void resource.refresh()
   } else if (deferredStockCheck) refreshStock()
@@ -140,12 +146,13 @@ function closeReservation() {
 }
 </script>
 <template>
-  <RouterLink v-if="!userDetail || !detail || resource.status.value === 404" class="back-link" :class="{ 'user-back-link': userDetail }"
+  <RouterLink v-if="sessionActive && (!userDetail || !detail || resource.status.value === 404)" class="back-link" :class="{ 'user-back-link': userDetail }"
     :to="catalogDestination(route.query, route.query.origin === 'management' && session.user.role === 'ADMINISTRADOR')">
     <template v-if="userDetail"><span aria-hidden="true">←</span> Volver al catálogo</template>
     <template v-else>← {{ route.query.origin === 'management' && session.user.role === 'ADMINISTRADOR' ? 'Volver al inventario' : 'Volver al catálogo' }}</template>
   </RouterLink>
-  <section v-if="resource.status.value === 404" class="panel">
+  <template v-if="!sessionActive" />
+  <section v-else-if="resource.status.value === 404" class="panel">
     <h1>Recurso no encontrado</h1>
     <p>Puede haber sido retirado del catálogo.</p>
   </section>

@@ -6,6 +6,7 @@ import {
 import { Temporal } from 'temporal-polyfill';
 import type { AuditActor } from '../../../../../shared/application/audit-actor.js';
 import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { lockLoanAdministration } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
 import {
   instantToDate,
   nullableInstantToDate,
@@ -166,6 +167,7 @@ export class PrismaUserRepository extends UserRepository {
     action: string,
   ): Promise<User> {
     return this.prisma.client.transaction(async (tx) => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
       // Bloquea la fila como el flujo de reservas: baja y nueva operación se serializan.
       const previous = await tx.query(
         this.prisma.sql.public.usuarios

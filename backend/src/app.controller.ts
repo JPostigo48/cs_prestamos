@@ -1,4 +1,4 @@
-import { Controller, Get, InternalServerErrorException } from '@nestjs/common';
+import { Controller, Get, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import {
   ApiOkResponse,
   ApiOperation,
@@ -7,11 +7,12 @@ import {
 } from '@nestjs/swagger';
 import { PrismaService } from './shared/infrastructure/prisma/prisma.service.js';
 import { ApiHttpErrors } from './shared/presentation/openapi/api-http-errors.decorator.js';
+import { DeadlineScheduler } from './modules/loans/infrastructure/deadline-scheduler.service.js';
 
 @ApiTags('Sistema')
 @Controller()
 export class AppController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly deadlines: DeadlineScheduler) {}
 
   @Get()
   @ApiOperation({ summary: 'Consultar estado del backend' })
@@ -23,7 +24,9 @@ export class AppController {
     },
   })
   @ApiExtension('x-implementation-status', 'implemented')
+  @ApiHttpErrors(503)
   getStatus(): string {
+    if (!this.deadlines.isHealthy()) throw new ServiceUnavailableException('El scheduler de vencimientos no está disponible.');
     return 'Backend funcionando';
   }
 

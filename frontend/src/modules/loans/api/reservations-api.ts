@@ -19,7 +19,7 @@ export interface Reservation {
   loanId: string | null
   configurationSnapshot: CopyLoanSnapshot | null
 }
-export async function listReservations(query: Record<string, string>, signal?: AbortSignal) {
+export async function listReservations(query: Record<string, string>, signal?: AbortSignal, sessionKey?: string) {
   const session = getSession()
   const owner = session?.user.id
   const staff = isStaff(session?.user.role ?? 'USUARIO')
@@ -31,7 +31,7 @@ export async function listReservations(query: Record<string, string>, signal?: A
   const params = new URLSearchParams({ page: String(page), limit: String(limit) })
   for (const key of ['status', 'userId', 'copyId']) if (query[key]) params.set(key, query[key])
   if (!staff) params.set('userId', owner)
-  const payload = await authenticatedRequest<unknown>('/loans/reservations?' + params, { signal })
+  const payload = await authenticatedRequest<unknown>('/loans/reservations?' + params, { signal, sessionKey })
   const result = parsePage<Reservation>(payload, value => {
     const r = value as Reservation | null
     return !!r && typeof r.id === 'string' && typeof r.copyId === 'string' && typeof r.userId === 'string' &&

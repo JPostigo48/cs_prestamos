@@ -123,7 +123,18 @@ function fixture(
         if (unavailableMetadata) throw new Error('metadata denied');
         return [{ metadata: JSON.stringify(metadata) }];
       }
-      if (text.includes('LOCK TABLE')) return [];
+      if (text.includes('LOCK TABLE') || text.includes('pg_advisory_xact_lock')) return [];
+      if (text.includes('jsonb_array_elements_text')) {
+        const argument = ast.parts.find((part: Node) => part?.kind === 'param-ref');
+        const ids = JSON.parse(String(argument?.value)) as string[];
+        const table = (['categorias_recurso', 'recursos', 'ejemplares'] as const)
+          .find(name => text.includes(`FROM public.${name}`));
+        if (table) return rows[table]!.filter(row => ids.includes(row.id))
+          .map(row => ({ id: row.id, ...(table === 'recursos' && text.includes('"categoriaId"')
+            ? { categoryId: row.categoriaId } : {}),
+          ...(table === 'ejemplares' && text.includes('"recursoId"')
+            ? { resourceId: row.recursoId } : {}) }));
+      }
       throw new Error('Unsupported raw query');
     }
     if (ast.kind === 'select') {
@@ -186,7 +197,8 @@ function fixture(
         ]),
       );
       try {
-        return await work(runtime);
+        // Cada transacción tiene identidad propia: los locks se memoizan por runtime.
+        return await work({ query });
       } catch (error) {
         rows = previous;
         throw error;
@@ -465,15 +477,18 @@ describe('inventory schema compatibility / native SQL / no database', () => {
   );
 
   it.each(risky)(
-    '%s: cached complete schema is revalidated INSIDE transaction before first write',
+    '%s: transaction uses the pinned schema without another catalog read',
     async (_name, work) => {
       const f = fixture();
       await f.capabilities.snapshot();
       f.atTransaction(() => f.changeSchema([]));
-      await expect(work(f.repository)).rejects.toMatchObject({
-        response: { diagnostic: 'SCHEMA_INCOMPLETE' },
-      });
-      expect(f.writes).toEqual([]);
+      try {
+        await work(f.repository);
+      } catch (error) {
+        // A later DDL change is not reclassified as a startup mismatch.
+        expect(error).not.toMatchObject({ response: { diagnostic: 'SCHEMA_INCOMPLETE' } });
+      }
+      expect(f.calls.filter(p => Array.isArray(p.parts) && JSON.stringify(p.parts).includes('pg_catalog.pg_class'))).toHaveLength(1);
     },
   );
 
@@ -484,21 +499,24 @@ describe('inventory schema compatibility / native SQL / no database', () => {
     async (columns) => {
       const f = fixture(columns);
       const before = structuredClone(f.rows('ejemplares'));
-      await f.repository.audited(actor, 'DESCRIPTION', async (r) => {
-        await r.updateCategory(categoryId, {
+      // Cada endpoint publica un ámbito propio: no ampliar locks tras adquirir padres.
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.updateCategory(categoryId, {
           nombre: 'Renamed category',
           descripcion: 'Description',
-        });
-        await r.updateResource(resourceId, {
+        }));
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.updateResource(resourceId, {
           nombre: 'Renamed resource',
           descripcion: 'Description',
-        });
-        await r.updateManagedCopy(copyId, { codigoInventario: 'RENAMED' });
-        await r.createObservation({
+        }));
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.updateManagedCopy(copyId, { codigoInventario: 'RENAMED' }));
+      await f.repository.audited(actor, 'DESCRIPTION', (r) =>
+        r.createObservation({
           ejemplarId: copyId,
           descripcion: 'Observation',
-        });
-      });
+        }));
       expect(
         f.rows('ejemplares').map((r) => ({
           estado: r.estado,
@@ -513,7 +531,7 @@ describe('inventory schema compatibility / native SQL / no database', () => {
         })),
       );
       expect(f.rows('ejemplares')[0]!.codigoInventario).toBe('RENAMED');
-      expect(f.rows('auditorias_usuario')).toHaveLength(1);
+      expect(f.rows('auditorias_usuario')).toHaveLength(4);
     },
   );
 
@@ -576,21 +594,17 @@ describe('inventory schema compatibility / native SQL / no database', () => {
     ).toBeNull();
   });
 
-  it('actual count WHERE fails with 42703 after cached schema drift and safely becomes unknown, not zero', async () => {
+  it('actual count WHERE fails with 42703 after cached schema drift without fabricating zero', async () => {
     const f = fixture();
     await f.capabilities.snapshot();
     f.atCopyRead(() => f.changeSchema([]));
-    expect(
-      await f.repository.countAvailableCopiesByResource(resourceId),
-    ).toBeNull();
+    await expect(f.repository.countAvailableCopiesByResource(resourceId)).rejects.toMatchObject({ code: '42703' });
     const copyQueries = f.calls.filter(
       (p) => p.kind === 'select' && p.from.name === 'ejemplares',
     );
     expect(copyQueries).toHaveLength(1);
     expect(JSON.stringify(copyQueries[0])).toContain('condicionFisica');
-    expect((await f.repository.getCompatibility()).status).toBe(
-      'UPDATE_PENDING',
-    );
+    expect((await f.repository.getCompatibility()).status).toBe('READY');
     expect(f.writes).toEqual([]);
   });
 
@@ -703,7 +717,7 @@ describe('inventory schema compatibility / native SQL / no database', () => {
   );
 
   it.each(['42703', '42P01'])(
-    'read-only %s invalidates and retries with a fresh legacy projection, including count',
+    'read-only %s preserves SQL error, never re-inspects or retries',
     async (code) => {
       for (const read of [
         (r: PrismaInventoryRepository) => r.findCopiesByResource(resourceId),
@@ -714,13 +728,8 @@ describe('inventory schema compatibility / native SQL / no database', () => {
         await f.capabilities.snapshot();
         f.atRead(() => f.changeSchema([]));
         f.failRead(schemaError(code));
-        const result = await read(f.repository);
-        if (Array.isArray(result))
-          expect(result[0]).toMatchObject({
-            condicionFisica: null,
-            habilitado: null,
-          });
-        else expect(result).toBeNull();
+        await expect(read(f.repository)).rejects.toMatchObject({ code });
+        expect(f.calls.filter(p => Array.isArray(p.parts) && JSON.stringify(p.parts).includes('pg_catalog.pg_class'))).toHaveLength(1);
         expect(f.writes).toEqual([]);
       }
     },

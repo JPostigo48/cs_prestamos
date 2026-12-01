@@ -22,6 +22,7 @@ export interface AuthResponse {
 const SESSION_KEY = 'cs-prestamos-session'
 // Sin secretos: impide importar copias antiguas después de un cierre de sesión.
 const MIGRATION_KEY = 'cs-prestamos-session-migrated'
+const localSessionChanges = new EventTarget()
 
 export async function authenticate(email: string, password: string): Promise<AuthSession> {
   const response = await apiRequest<AuthResponse>('/auth/authenticate', {
@@ -54,6 +55,11 @@ export function sessionFromResponse(response: AuthResponse): AuthSession {
 }
 
 export function saveSession(session: AuthSession): void {
+  persistSession(session)
+  localSessionChanges.dispatchEvent(new Event('change'))
+}
+
+function persistSession(session: AuthSession): void {
   try {
     localStorage.setItem(MIGRATION_KEY, '1')
     localStorage.setItem(SESSION_KEY, JSON.stringify(session))
@@ -115,7 +121,7 @@ export function getSession(): AuthSession | null {
     if (legacy === null) return null
     localStorage.setItem(MIGRATION_KEY, '1')
     const session = legacy ? parseSession(legacy) : null
-    if (session) saveSession(session) // Conserva exactamente expiresAt.
+    if (session) persistSession(session) // Conserva exactamente expiresAt, sin notificar un nuevo ingreso.
     return session
   } catch {
     removeLegacySession()
@@ -131,10 +137,11 @@ export function clearSession(): void {
   } catch {
     /* El almacenamiento puede estar deshabilitado. */
   }
+  localSessionChanges.dispatchEvent(new Event('change'))
 }
 
-/** Solo cambios de sesión compartida; no mutaciones pendientes ni sessionStorage. */
-export function subscribeSessionChanges(listener: (session: AuthSession | null) => void): () => void {
+/** Eventos storage entre pestañas y, opcionalmente, cambios en la pestaña actual. */
+export function subscribeSessionChanges(listener: (session: AuthSession | null) => void, includeLocal = false): () => void {
   const handleStorage = (event: StorageEvent): void => {
     let session: AuthSession | null
     try {
@@ -149,18 +156,35 @@ export function subscribeSessionChanges(listener: (session: AuthSession | null) 
     }
     listener(session)
   }
+  const handleLocal = () => listener(getSession())
   window.addEventListener('storage', handleStorage)
-  return () => window.removeEventListener('storage', handleStorage)
+  if (includeLocal) localSessionChanges.addEventListener('change', handleLocal)
+  return () => {
+    window.removeEventListener('storage', handleStorage)
+    if (includeLocal) localSessionChanges.removeEventListener('change', handleLocal)
+  }
 }
 
 export async function authenticatedRequest<T>(
   path: string,
-  options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  { sessionKey, ...options }: { method?: string; body?: unknown; signal?: AbortSignal; sessionKey?: string } = {},
 ): Promise<T> {
-  const session = getSession()
+  const readSession = () => {
+    options.signal?.throwIfAborted()
+    const current = getSession()
+    // Los IDs capturados por una vista no deben viajar con el token de otra cuenta.
+    if (sessionKey !== undefined && JSON.stringify(current) !== sessionKey)
+      throw new DOMException('Cambió la sesión.', 'AbortError')
+    return current
+  }
+  const session = readSession()
   if (!session) {
     window.dispatchEvent(new Event('session-expired'))
     throw new ApiError('Tu sesión ha caducado. Inicia sesión nuevamente.', 401)
   }
-  return apiRequest<T>(path, { ...options, token: session.accessToken })
+  const response = apiRequest<T>(path, { ...options, token: session.accessToken })
+  if (sessionKey === undefined) return response
+  const result = await response
+  readSession()
+  return result
 }
