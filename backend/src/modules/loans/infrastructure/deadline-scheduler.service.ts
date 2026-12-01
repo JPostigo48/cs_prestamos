@@ -24,6 +24,8 @@ export class DeadlineScheduler implements OnModuleDestroy {
   private stopped = false;
   private started = false;
   private unavailable = false;
+  /** Estado en memoria para liveness: nunca consulta PostgreSQL. */
+  isHealthy(): boolean { return !this.unavailable && !this.stopped; }
   private readonly pending = new Map<string, Deadline | null>();
   private readonly isolated = new Map<string, unknown>();
   private readonly userCursors = new Map<string, string>();

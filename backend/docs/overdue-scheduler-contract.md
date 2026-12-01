@@ -1,6 +1,6 @@
 # Contrato focal de mora (v0.2.5)
 
-**Estado del candidato local:** el corte de resultados en «Evidencia offline» es histórico; la [matriz final v0.2.5](../../docs/development/performance-v025-verification.md) registra 1323/1323 offline, 21/21 reparación y 28/28 focal último. Para la semántica completa de reservas y readiness consultar [arquitectura operativa](../../docs/architecture/performance-v025.md). No hay healthcheck que supervise automáticamente el fallo irrecuperable del scheduler tras abrir HTTP.
+**Estado del candidato local:** el corte de resultados en «Evidencia offline» es histórico; la [matriz final v0.2.5](../../docs/development/performance-v025-verification.md) registra 1323/1323 offline, 21/21 reparación y 28/28 focal último. Para la semántica completa de reservas y readiness consultar [arquitectura operativa](../../docs/architecture/performance-v025.md). La raíz HTTP indica 503 sin SQL ante fallo irrecuperable del scheduler; requiere supervisor para retirar/reiniciar el proceso.
 
 Implementación: [LoanOverdueSynchronizer](../src/modules/loans/infrastructure/loan-overdue-synchronizer.ts). El [scheduler central](../src/modules/loans/infrastructure/deadline-scheduler.service.ts) reemplaza el wiring de ambos jobs periódicos: un timeout, páginas de carga inicial tras preflight y revalidación por ID. Los métodos de este contrato NO programan temporizadores. Instanciar mediante la inyección existente del módulo de préstamos, nunca desde el adaptador de elegibilidad.
 

@@ -10,6 +10,8 @@ import { Test } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { HistoricalLoanConflict } from '../src/modules/rules/infrastructure/persistence/prisma/historical-loan-policy.reader.js';
 import { ReservationNoShowHistoricalConflict } from '../src/modules/loans/infrastructure/integration/reservation-no-show.js';
+import { AppController } from '../src/app.controller.js';
+import { ServiceUnavailableException } from '@nestjs/common';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
@@ -62,6 +64,16 @@ describe('heap indexado de vencimientos', () => {
 });
 
 describe('scheduler sin conexión', () => {
+  it('liveness falla sin SQL ante fallo irreversible del scheduler y durante el cierre', async () => {
+    const { scheduler, prisma, query } = setup();
+    const controller = new AppController(prisma, scheduler);
+    expect(controller.getStatus()).toBe('Backend funcionando');
+    scheduler.deadlineUnavailable();
+    expect(() => controller.getStatus()).toThrow(ServiceUnavailableException);
+    expect(query).not.toHaveBeenCalled();
+    await scheduler.onModuleDestroy();
+    expect(() => controller.getStatus()).toThrow(ServiceUnavailableException);
+  });
   it('cierre durante reconstrucción inicial espera la página y nunca arma un timer', async () => {
     vi.useFakeTimers().setSystemTime(new Date('2026-01-01T00:00:00Z'));
     const { scheduler, overdue } = setup();
