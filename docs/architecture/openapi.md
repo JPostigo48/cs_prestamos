@@ -3,6 +3,8 @@
 La fuente es Nest: controllers y DTOs de presentación de cada módulo. No editar
 manualmente los JSON generados ni mantener una matriz paralela de roles en Vue.
 
+En v0.2.5 se actualiza la versión de los paquetes npm, **no** la versión independiente del contrato OpenAPI: el generador fija `info.version` a 0.1.0 en [su configuración](../../backend/scripts/generate-openapi.ts). Los [dos artefactos](../../backend/openapi.json) permanecen generados sin cambios de endpoints/DTO; no modificar solo un JSON ni confundir versión de contrato con release de aplicación. Véase [corte v0.2.5](../development/performance-v025-verification.md).
+
 Estado posterior de compatibilidad y registro: **84 operaciones, 129 esquemas**,
 ambas copias regeneradas. Prueba focal: **117/118**; permanece la omisión de
 [closureHistory](../../backend/src/modules/loans/domain/entities/loan.ts:35)
