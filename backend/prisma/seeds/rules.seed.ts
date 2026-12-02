@@ -209,18 +209,19 @@ export async function seedRulesInTransaction(
 }
 
 type RulesClient = ReturnType<typeof postgres<Contract>>;
+type RulesTransaction = Parameters<Parameters<RulesClient['transaction']>[0]>[0];
 
 /** Adaptador real: una transacción para categorías, reglas, versiones y términos. */
 export async function seedRules(
   client: RulesClient,
   termsContent: string,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; transaction?: RulesTransaction } = {},
 ) {
   const sql = client.sql.public;
   // La simulación reutiliza las mismas comprobaciones, pero nunca construye SQL mutante.
   let virtualCategory = 0;
-  return client.transaction(async (tx) => {
-    if (!options.dryRun) {
+  const execute = async (tx: RulesTransaction) => {
+    if (!options.dryRun && !options.transaction) {
       // Exclusión de publicación al inicio; no se hace upgrade tras DML.
       await tx.query(client.raw.sql`SELECT pg_advisory_xact_lock_shared(731025, 1)`.returnsRow({}).build());
       await tx.query(client.raw.sql`LOCK TABLE public.reglas_uso, public.versiones_regla, public.versiones_terminos IN SHARE ROW EXCLUSIVE MODE`.returnsRow({}).build());
@@ -313,5 +314,6 @@ export async function seedRules(
       },
       termsContent,
     );
-  });
+  };
+  return options.transaction ? execute(options.transaction) : client.transaction(execute);
 }

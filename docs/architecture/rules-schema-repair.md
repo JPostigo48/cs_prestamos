@@ -33,8 +33,8 @@ si hay una discrepancia aborta, no la oculta ni reemplaza objetos. Usa transacci
 bloqueo exclusivo y espera máxima de bloqueo de cinco segundos. Puede reintentarse;
 no transforma filas existentes ni rellena datos: las nuevas columnas quedan nulas.
 
-El [ejecutor](../../backend/scripts/repair-rule-suspension.mjs:1) no carga secretos ni configuración Prisma.
-Desde el backend, la vista offline es [node scripts/repair-rule-suspension.mjs --print](../../backend/scripts/repair-rule-suspension.mjs:30).
+El [visor histórico](../../backend/prisma/scripts/repair/rule-suspension.mjs:1) ahora está centralizado bajo prisma/scripts/repair; **solo permite `--print`**, no repara. El SQL original permanece sin cambios.
+Desde el backend, la vista offline es [node prisma/scripts/repair/rule-suspension.mjs --print](../../backend/prisma/scripts/repair/rule-suspension.mjs:12).
 La prueba pura es [node --test scripts/repair-rule-suspension.test.mjs](../../backend/scripts/repair-rule-suspension.test.mjs:1).
 No requiere conexión y no ejecuta SQL. Sus cinco pruebas pasaron antes de ejecutar la reparación.
 La reparación se confirmó en Neon y sus metadatos se verificaron por lectura posterior;
@@ -60,9 +60,9 @@ haría falta decidir explícitamente otra estrategia de migraciones antes de esc
 
 Con conexión local cargada opacamente al proceso, se ejecutó en este orden:
 
-1. [node scripts/repair-rule-suspension.mjs --apply --authorize-neon](../../backend/scripts/repair-rule-suspension.mjs:30).
-2. [npm run rules:seed -- --dry-run](../../backend/prisma/seeds/rules.runner.ts:34), usando el runner real ya desbloqueado.
-3. Sólo si coincide el preflight: [npm run rules:seed -- --apply --authorize-neon](../../backend/prisma/seeds/rules.runner.ts:34).
+1. Histórico (ya ejecutado según este registro): `node scripts/repair-rule-suspension.mjs --apply --authorize-neon`. **No ejecutar**: esa entrada fue retirada y el visor actual rechaza aplicación remota y local.
+2. **Referencia histórica retirada:** no ejecutar `rules:seed`; el comando vigente para revisar el estado es `npm run db:init -- --dry-run` desde la raíz (solo tras autorización para el destino), documentado en la [única guía operativa](../operations/database.md). Ese preflight no repara migraciones parcialmente aplicadas.
+3. No aplicar una seed focal sobre Neon; iniciar únicamente con `db:init` tras aprobación independiente, esquema compatible y tablas de negocio vacías. El correctivo histórico y el init jamás se encadenan automáticamente.
 
 El preflight anterior calculó dos categorías nuevas, 29 reglas, 29 versiones,
 una versión de términos y 29 enlaces iniciales; conserva las ocho categorías existentes

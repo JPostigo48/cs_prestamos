@@ -20,5 +20,5 @@
     "strictPropertyInitialization": false,
     "types": ["vitest/globals", "node", "multer"]
   },
-  "exclude": ["prisma/migrations/**", "prisma/seed.ts", "prisma/seeds/**"]
+  "exclude": ["prisma/migrations/**"]
 }

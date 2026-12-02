@@ -1,8 +1,10 @@
 # Seed oficial de reglas y términos
 
+> **Archivo histórico:** los conteos de 29 reglas y las descripciones de comportamiento anteriores corresponden al corte inicial; la implementación actual prepara 35 políticas del único catálogo. La antigua entrada `rules:seed` y la seed general demo están retiradas. Para comandos vigentes y límites operativos, consultar [mantenimiento DB](../operations/database.md). No ejecutar los runners citados en el histórico de este documento; init exige tablas vacías y no publica sobre una base existente.
+
 ## Fuente y representación
 
-La [línea base de términos](../requirements/terms-and-conditions.md:5) del 19 de octubre de 2026 es vigente **para desarrollo**, no acredita aprobación institucional externa. No se incorporan propuestas de maquetas ni nuevas penalizaciones.
+La [línea base de términos](../requirements/terms-and-conditions.md) del 19 de octubre de 2026 corresponde a la **versión 1 del registro**, no a la versión de aplicación v0.2.7. Este documento conserva el alcance histórico de la semilla; la revisión editorial no publica ni reescribe esa versión y no acredita aprobación institucional externa.
 
 El [catálogo tipado compartido](../../backend/src/modules/rules/domain/official-policy.catalog.ts:1) prepara **29 reglas, 29 versiones iniciales y 1 versión de términos completa**:
 
@@ -11,7 +13,7 @@ El [catálogo tipado compartido](../../backend/src/modules/rules/domain/official
 | Tardanza | 9 | [Matrices de categoría y gravedad](../requirements/terms-and-conditions.md#5-regla-r-tar-devolución-tardía). |
 | Daño | 9 | [Matrices y criterios](../requirements/terms-and-conditions.md#6-regla-r-dan-daño-o-piezas-faltantes). |
 | Pérdida/robo | 1 | [Efecto y cierre por incidencia](../requirements/terms-and-conditions.md#7-regla-r-per-pérdida-o-robo). |
-| Inasistencia | 3 | [Ventana y reincidencia](../requirements/terms-and-conditions.md#regla-r-res-inasistencia-a-una-reserva). |
+| Inasistencia | 3 | [Escala histórica y flujo leve para la línea base](../requirements/terms-and-conditions.md#regla-r-res-inasistencia-a-una-reserva). |
 | Puntualidad | 3 | [Referencias y recompensa](../requirements/terms-and-conditions.md#9-recompensa-por-devolución-puntual-y-sin-faltas). |
 | Acceso | 3 | [Categorías, duración y acceso](../requirements/terms-and-conditions.md#3-categorías-duración-y-acceso). |
 | Confianza | 1 | [Modelo de confianza](../requirements/trust-model.md#porcentaje-inicial-y-niveles). |
@@ -40,14 +42,8 @@ Las categorías se resuelven por nombre natural normalizado (acentos, espacios e
 
 Una diferencia de contenido en una versión inicial o términos número 1 aborta y revierte todo, incluso si ya existen aceptaciones. No se actualizan versiones históricas, estados ni punteros existentes. Versiones posteriores y términos posteriores permanecen vigentes según su administración; tampoco se reactivan reglas desactivadas. Las reglas manuales/custom ajenas permanecen intactas. Ante conflicto se requiere revisión explícita y una nueva versión; nunca renumeración automática ni sustitución silenciosa.
 
-## Ejecución autorizada pendiente
+## Ejecución actual
 
-La comprobación previa [`npm run rules:seed -- --dry-run`](../../backend/prisma/seeds/rules.runner.ts) consume solo una conexión ya provista al proceso, sin cargar secretos ni requerir autorización de escritura. Reutiliza el mismo validador dentro de una transacción y sustituye las operaciones de creación por simulación local: solo envía consultas de lectura de categorías, reglas, versiones y términos. Los campos `created*` del resultado significan **faltantes que se crearían**, no escrituras realizadas; `createdRules` también determina los enlaces iniciales faltantes. Ante conflicto histórico informa el primer conflicto controlado y no escribe nada. No puede combinarse con opciones de aplicación. La comprobación no reserva filas: la aplicación vuelve a validar transaccionalmente.
-
-Desde el backend, el comando focalizado es [`npm run rules:seed -- --apply`](../../backend/package.json:15). Exige una conexión proporcionada explícitamente en el entorno autorizado: **no lee archivos de secretos**, no carga demos ni modifica usuarios/autenticación. Sin autorización de aplicación falla antes de construir el cliente; Neon exige además autorización previa del responsable y el indicador adicional [`--authorize-neon`](../../backend/prisma/seeds/rules.runner.ts:10).
-
-Para una eventual ejecución en Neon, **solicitar primero autorización** explicando: creará como máximo **3 categorías, 29 reglas, 29 versiones, 1 versión de términos y 29 enlaces vigentes iniciales de reglas nuevas**; no actualizará ninguna fila preexistente ni tocará préstamos, usuarios, cuentas, sanciones, apelaciones o aceptaciones. Si hay conflicto, no persistirá cambios. Tras esa autorización, usar [`npm run rules:seed -- --apply --authorize-neon`](../../backend/package.json:15), nunca el seed general. No se ha ejecutado contra ninguna base compartida.
-
-La [entrada general](../../backend/prisma/seed.ts:1) enlaza estas políticas antes de los seeds previos. **No es el comando seguro focalizado:** sigue incluyendo demos de inventario/usuarios/autenticación y ahora exige la misma autorización de aplicación. No usarla para cargar únicamente reglas.
+La única inicialización administrada es [`db:init`](../../backend/prisma/scripts/init.ts); usa el adaptador tipado de reglas dentro de su única transacción tras validar todas las entradas y 25 tablas vacías. La comprobación local sin DB es `npm run db:init -- --validate-inputs` desde la raíz. Para preflight, guardas de destino y mantenimiento de escritores, usar exclusivamente la [guía técnica actual](../operations/database.md). El reset no crea respaldos. Init no se ha ejecutado contra una base compartida.
 
 Las [pruebas offline focales](../../backend/src/modules/rules/official-policy.spec.ts:1) reutilizan el constructor SQL y transacciones en memoria; bloquean la carga de secretos. Cubren valores oficiales, límites, segunda pasada, conflictos/rollback, preservación y consulta/aplicación mínima. No sustituyen una validación posterior autorizada del driver en PostgreSQL.

@@ -1,5 +1,5 @@
-import { runCopyRepair } from './seeds/repair-copy-conditions.runner.js';
-import { CopyRepairError } from './seeds/repair-copy-conditions.seed.js';
+import { runCopyRepair } from '../../seeds/repair-copy-conditions.runner.js';
+import { CopyRepairError } from '../../seeds/repair-copy-conditions.seed.js';
 
 runCopyRepair().catch((error: unknown) => {
   console.error(

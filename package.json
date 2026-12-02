@@ -7,7 +7,9 @@
     "front": "npm --prefix frontend run serve",
     "prisma": "npm --prefix backend run prisma:migrate",
     "prisma:status": "npm --prefix backend run prisma:status",
-    "seed:repair-copy-conditions": "npm --prefix backend run seed:repair-copy-conditions --",
+    "db:init": "npm --prefix backend run db:init --",
+    "db:reset": "npm --prefix backend run db:reset --",
+    "repair:copy-conditions": "npm --prefix backend run repair:copy-conditions --",
     "project:generate": "npm --prefix backend run openapi:generate && node scripts/generate-project-showcase.mjs",
     "project:check": "npm --prefix backend run openapi:check"
   }

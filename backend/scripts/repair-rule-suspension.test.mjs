@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { authorizeRepair, repairFile } from './repair-rule-suspension.mjs';
+import { authorizeRepair, repairFile } from '../prisma/scripts/repair/rule-suspension.mjs';
 
 const sql = await readFile(repairFile, 'utf8');
 const ops = JSON.parse(await readFile(new URL(
@@ -50,11 +50,11 @@ test('sin flags, con mezcla de modos o sin conexión no autoriza escritura', () 
   assert.throws(() => authorizeRepair([], undefined));
   assert.throws(() => authorizeRepair(['--apply', '--print'], 'postgresql://localhost/test'));
   assert.throws(() => authorizeRepair(['--apply'], undefined));
-  assert.throws(() => authorizeRepair(['--apply'], 'invalid'), /Conexión PostgreSQL inválida/);
+  assert.throws(() => authorizeRepair(['--apply'], 'invalid'), /deshabilitado/);
 });
 
-test('Neon exige flag adicional; la prueba sólo analiza una URL ficticia', () => {
+test('no hay alternativa de reparación remota por flags', () => {
   const fake = 'postgresql://example.invalid@ep-example.neon.tech/example';
-  assert.throws(() => authorizeRepair(['--apply'], fake), /Neon requiere/);
-  assert.doesNotThrow(() => authorizeRepair(['--apply', '--authorize-neon'], fake));
+  assert.throws(() => authorizeRepair(['--apply'], fake), /deshabilitado/);
+  assert.throws(() => authorizeRepair(['--apply', '--authorize-neon'], fake), /deshabilitado/);
 });

@@ -5,7 +5,7 @@
     "incremental": false
   },
   "include": [
-    "prisma/repair-copy-conditions.ts",
+    "prisma/scripts/repair/copy-conditions.ts",
     "prisma/seeds/repair-copy-conditions*.ts",
     "test/repair-copy-conditions.offline.spec.ts"
   ],
