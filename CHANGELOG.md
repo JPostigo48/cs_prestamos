@@ -1,5 +1,12 @@
 # Registro de cambios
 
+## [0.2.6] — UI/UX Refinement and Administrative Improvements (integración local, no publicada)
+
+- Solicitudes: lista paginada sin cuerpos de evidencia, detalle bajo demanda y PDF con firma temporal; búsqueda y decisión auditada. [Contrato](docs/development/registration-review-v026.md).
+- Administración: bloqueo institucional independiente de cuenta, rol, vinculación, confianza y sanciones; causales manuales configuradas, sin inventar causales oficiales. [Contrato](docs/development/institutional-block-v026.md).
+- Operación e inventario: entregas dentro de ventana, contador snapshot sin polling; historial staff y transiciones de ejemplares paginados. [Entregas](docs/development/reservation-pickups-v026.md), [historial](docs/development/loans-contracts.md).
+- Manifiestos y lockfiles backend/frontend a 0.2.6. OpenAPI generado desde decoradores en [backend](backend/openapi.json) y [frontend](frontend/public/generated/project/openapi.json); versión del contrato permanece independiente en 0.1.0. [Verificación y límites](docs/development/integration-v026.md).
+
 ## [0.2.5] — Performance Optimization (candidato local, no publicado)
 
 Integración final local sobre `develop` en `ea5a1210`; esta entrada no representa una etiqueta, publicación, despliegue ni aprobación de promoción.

@@ -256,7 +256,8 @@ describe('Contrato OpenAPI generado desde Nest', () => {
         const field = schema(dto).properties![name] as SchemaObject;
         if (member.type.getText(source).includes('Date'))
           expect(field.format).toBe('date-time');
-        if (member.type.getText(source).includes('null'))
+        if (ts.isUnionTypeNode(member.type) &&
+            member.type.types.some((part) => part.kind === ts.SyntaxKind.NullKeyword || part.getText(source) === 'null'))
           expect(field.nullable).toBe(true);
       }
     },

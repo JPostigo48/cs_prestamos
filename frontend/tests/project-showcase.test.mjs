@@ -118,7 +118,7 @@ test('fixtures Prisma Next: compuestos, listas, multiline, escapes, funciones, e
 
 test('metadata generada: público, autenticado sin roles, restringido y guard personalizado', () => {
   const operations = Object.values(api.paths).flatMap(path => Object.values(path))
-  assert.equal(operations.length, 84)
+  assert.equal(operations.length, 86)
   assert.equal(api.paths['/system/reservation-settings'].get['x-authentication'].scope, 'authenticated')
   assert.deepEqual(api.paths['/system/reservation-settings'].patch['x-roles'], ['ADMINISTRADOR'])
   for (const [path, method] of [['/loans/resource/{resourceId}/history', 'get'], ['/loans/{loanId}/return-checklist', 'post'], ['/loans/{loanId}/return-policy', 'get'], ['/loans/{loanId}/return', 'post'], ['/loans/{loanId}/close-incident', 'post']]) {
@@ -185,11 +185,11 @@ test('candado montado: hover, foco, Escape, click táctil y público sin botón'
   publicView.unmount()
 })
 
-test('páginas montadas: 84 operaciones, DB completa, búsqueda, sin resultados y fallo de carga', async () => {
+test('páginas montadas: 86 operaciones, DB completa, búsqueda, sin resultados y fallo de carga', async () => {
   globalThis.fetch = async url => ({ ok: true, json: async () => String(url).endsWith('db.json') ? database : api })
   const apiView = mount(ApiPage)
   await flush()
-  assert.equal(findAll(apiView.root, node => node.tag === 'code' && /^\//.test(text(node))).length, 84)
+  assert.equal(findAll(apiView.root, node => node.tag === 'code' && /^\//.test(text(node))).length, 86)
   assert.ok(text(apiView.root).includes('/terms/current'))
   assert.ok(text(apiView.root).includes('/terms/versions/{versionId}'))
   assert.ok(!text(apiView.root).includes('forma de la respuesta aún'))

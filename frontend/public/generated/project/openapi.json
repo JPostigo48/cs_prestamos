@@ -1698,6 +1698,132 @@
         ]
       }
     },
+    "/users/{userId}/institutional-block": {
+      "patch": {
+        "operationId": "UsersController_setInstitutionalBlock",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstitutionalBlockDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstitutionalBlockResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token bearer requerido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rol no autorizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error interno HTTP normalizado o excepción no HTTP manejada por Nest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpErrorDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnhandledErrorDto"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Aplicar o levantar bloqueo institucional, sin modificar cuenta ni sanciones",
+        "tags": [
+          "Usuarios"
+        ],
+        "x-implementation-status": "implemented",
+        "x-roles": [
+          "ADMINISTRADOR"
+        ],
+        "x-authentication": {
+          "required": true,
+          "scope": "roles",
+          "description": "Roles efectivos exigidos por RolesGuard; pueden existir restricciones adicionales de propiedad o negocio.",
+          "guards": [
+            "AuthGuard",
+            "RolesGuard"
+          ]
+        }
+      }
+    },
     "/users": {
       "post": {
         "operationId": "UsersController_create",
@@ -5604,7 +5730,7 @@
     },
     "/loans/resource/{resourceId}/history": {
       "get": {
-        "description": "Solo personal operativo. No expone el historial de otros usuarios en detalle del catálogo de USUARIO. Orden inicio descendente e ID ascendente.",
+        "description": "Solo personal operativo. Proyecta titular, CUI, código de ejemplar y actor conocido exclusivamente aquí. copyId debe pertenecer al recurso. Orden inicio descendente e ID ascendente.",
         "operationId": "LoansController_resourceHistory",
         "parameters": [
           {
@@ -5615,6 +5741,15 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "name": "copyId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           {
@@ -5729,6 +5864,145 @@
           }
         ],
         "summary": "Historial de préstamos del artículo",
+        "tags": [
+          "Préstamos"
+        ],
+        "x-implementation-status": "implemented",
+        "x-roles": [
+          "OPERADOR",
+          "ADMINISTRADOR"
+        ],
+        "x-authentication": {
+          "required": true,
+          "scope": "roles",
+          "description": "Roles efectivos exigidos por RolesGuard; pueden existir restricciones adicionales de propiedad o negocio.",
+          "guards": [
+            "AuthGuard",
+            "RolesGuard"
+          ]
+        }
+      }
+    },
+    "/loans/resource/{resourceId}/copy-history": {
+      "get": {
+        "description": "Solo personal. Transiciones registradas, no estado inferido; orden fecha descendente, ID y ejemplar ascendentes.",
+        "operationId": "LoansController_copyHistory",
+        "parameters": [
+          {
+            "name": "copyId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "name": "resourceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopyHistoryPageResponseDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error interno HTTP normalizado o excepción no HTTP manejada por Nest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpErrorDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnhandledErrorDto"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Transiciones auditadas de ejemplares",
         "tags": [
           "Préstamos"
         ],
@@ -9290,6 +9564,15 @@
             "items": {
               "type": "string"
             }
+          },
+          "decisionAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "decisionBy": {
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -9405,6 +9688,92 @@
             "nullable": true
           }
         }
+      },
+      "InstitutionalBlockDto": {
+        "type": "object",
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "MATRICULA",
+              "VINCULACION",
+              "NO_ACREDITACION",
+              "OTRA"
+            ]
+          },
+          "justification": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "blocked",
+          "justification"
+        ]
+      },
+      "InstitutionalBlockActorResponseDto": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "accountId",
+          "userId"
+        ]
+      },
+      "InstitutionalBlockResponseDto": {
+        "type": "object",
+        "properties": {
+          "blocked": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "justification": {
+            "type": "string",
+            "nullable": true
+          },
+          "actor": {
+            "nullable": true,
+            "type": "object",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InstitutionalBlockActorResponseDto"
+              }
+            ]
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "changedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "blocked",
+          "reason",
+          "justification",
+          "actor",
+          "startedAt",
+          "changedAt"
+        ]
       },
       "CreateUserDto": {
         "type": "object",
@@ -9606,6 +9975,14 @@
             "type": "string",
             "format": "uuid"
           },
+          "institutionalBlock": {
+            "description": "Estado institucional vigente derivado de la auditoría; independiente de sanciones y vinculación.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InstitutionalBlockResponseDto"
+              }
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -9653,6 +10030,7 @@
         },
         "required": [
           "userId",
+          "institutionalBlock",
           "enabled",
           "institutionalType",
           "eligible",
@@ -11491,6 +11869,15 @@
       "ReservationResponseDto": {
         "type": "object",
         "properties": {
+          "categoryName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Nombre de categoría de la proyección operativa. null si no se puede resolver; ausente fuera del listado de personal."
+          },
+          "institutionalBlocked": {
+            "type": "boolean",
+            "description": "Estado institucional conocido al consultar la página por personal; se revalida bajo lock al entregar."
+          },
           "configurationSnapshot": {
             "nullable": true,
             "type": "object",
@@ -11595,6 +11982,33 @@
           "total",
           "page",
           "limit"
+        ]
+      },
+      "StaffLoanHistoryResponseDto": {
+        "type": "object",
+        "properties": {
+          "holderName": {
+            "type": "string",
+            "nullable": true
+          },
+          "holderCui": {
+            "type": "string",
+            "nullable": true
+          },
+          "copyCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "actorName": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "holderName",
+          "holderCui",
+          "copyCode",
+          "actorName"
         ]
       },
       "FinalInspectionPartDto": {
@@ -11962,6 +12376,14 @@
       "LoanResponseDto": {
         "type": "object",
         "properties": {
+          "staffHistory": {
+            "description": "Solo historial de recurso para personal; null si no consta.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StaffLoanHistoryResponseDto"
+              }
+            ]
+          },
           "closureHistory": {
             "type": "string",
             "enum": [
@@ -12091,6 +12513,102 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LoanResponseDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
+      "CopyTransitionStateResponseDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "nullable": true
+          },
+          "condition": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "status",
+          "condition"
+        ]
+      },
+      "CopyHistoryEventResponseDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "copyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "copyCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "action": {
+            "type": "string"
+          },
+          "before": {
+            "$ref": "#/components/schemas/CopyTransitionStateResponseDto"
+          },
+          "after": {
+            "$ref": "#/components/schemas/CopyTransitionStateResponseDto"
+          },
+          "actorName": {
+            "type": "string",
+            "nullable": true
+          },
+          "observation": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "copyId",
+          "copyCode",
+          "action",
+          "before",
+          "after",
+          "actorName",
+          "observation"
+        ]
+      },
+      "CopyHistoryPageResponseDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopyHistoryEventResponseDto"
             }
           },
           "total": {

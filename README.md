@@ -4,7 +4,7 @@ Sistema para registrar y controlar préstamos de libros, equipos y otros recurso
 
 ## Estado actual
 
-**v0.2.5 — Performance Optimization: candidato local no publicado.** Para estado verificable, limitaciones y puerta de promoción consultar [CHANGELOG](CHANGELOG.md), [arquitectura de rendimiento](docs/architecture/performance-v025.md) y [matriz de evidencia](docs/development/performance-v025-verification.md). Las descripciones históricas de alcance planificado más abajo no sustituyen ese corte de implementación.
+**v0.2.6 — UI/UX Refinement and Administrative Improvements: integración local, no publicada.** Contratos aditivos, pruebas offline y límites: [cierre de integración](docs/development/integration-v026.md) y [CHANGELOG](CHANGELOG.md). La puerta de promoción de [v0.2.5](docs/development/performance-v025-verification.md) sigue independiente; las descripciones históricas más abajo no sustituyen la implementación actual.
 
 El repositorio ya cuenta con una base técnica ejecutable del backend:
 
