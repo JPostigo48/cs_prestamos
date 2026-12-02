@@ -1,5 +1,6 @@
 import type { UserType } from './registration-request.js';
 import type { EligibilitySuspension } from '../eligibility-suspension.js';
+import type { InstitutionalBlock } from '../institutional-block.js';
 
 export const TrustLevel = {
   CRITICO: 'CRITICO',
@@ -62,6 +63,7 @@ export type UserTrustProfile = {
 
 export type LoanEligibility = {
   userId: string;
+  institutionalBlock?: InstitutionalBlock;
   enabled: boolean;
   institutionalType: UserType;
   eligible?: boolean;

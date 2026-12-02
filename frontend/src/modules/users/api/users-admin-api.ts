@@ -25,6 +25,9 @@ export interface RegistrationRequest {
   approvedUserId: string | null
   rejectionReason: string | null
   approvalBlockers: string[]
+  requestedAt: string
+  decisionAt?: string | null
+  decisionBy?: string | null
 }
 const queryString = (query: Record<string, string>) =>
   new URLSearchParams(Object.entries(query).filter(([, v]) => v !== '')).toString()
@@ -35,6 +38,8 @@ export const listRegistrationRequests = (query: Record<string, string>, signal?:
     '/users/registration-requests?' + queryString(query),
     { signal },
   )
+export const getRegistrationRequest = (id: string, signal?: AbortSignal) =>
+  authenticatedRequest<RegistrationRequest>('/users/registration-requests/' + encodeURIComponent(id), { signal })
 export async function findAccount(userId: string, signal?: AbortSignal) {
   const result = await authenticatedRequest<{ items: SafeAccount[] }>('/auth/accounts?' + new URLSearchParams({ userId }), {
     signal,

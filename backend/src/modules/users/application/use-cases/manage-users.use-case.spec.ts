@@ -25,6 +25,35 @@ const setup = (extra = {}) => {
 };
 
 describe('Managed users without database', () => {
+  it('no confirma bloqueo si la auditoría falla', async () => {
+    const { repository, db } = setup();
+    db.failAudit();
+    await expect(repository.setInstitutionalBlock(userId, true, 'OTRA', 'Fundamento', actor)).rejects.toThrow('audit unavailable');
+    expect(db.rows('auditorias_usuario')).toHaveLength(0);
+    expect((await repository.getLoanEligibility(userId)).enabled).toBe(true);
+  });
+  it('bloquea y levanta bajo fila del titular sin tocar cuenta, reservas, sanciones ni vinculación', async () => {
+    const account = { id: 'access', usuarioId: userId, habilitada: true };
+    const reservation = { id: 'reserved', usuarioId: userId, estado: 'CONFIRMADA' };
+    const sanction = { id: 'old', usuarioId: userId, estado: 'FINALIZADA' };
+    const { repository, db } = setup({ cuentas_acceso: [account], reservas: [reservation], sanciones: [sanction] });
+    const applied = await repository.setInstitutionalBlock(userId, true, 'MATRICULA', 'Matrícula no acreditada', actor);
+    expect(applied).toMatchObject({ blocked: true, reason: 'MATRICULA', actor });
+    expect(await repository.getLoanEligibility(userId)).toMatchObject({ enabled: false, reasons: ['BLOQUEO_INSTITUCIONAL'], institutionalBlock: applied });
+    expect(db.rows('auditorias_usuario')).toHaveLength(1);
+    expect(db.rows('auditorias_usuario')[0].accion).toBe('BLOQUEO_INSTITUCIONAL_APLICADO');
+    const lifted = await repository.setInstitutionalBlock(userId, false, null, 'Vinculación verificada', actor);
+    expect(lifted.blocked).toBe(false);
+    expect(await repository.getLoanEligibility(userId)).toMatchObject({ enabled: true, institutionalBlock: lifted });
+    expect(db.rows('auditorias_usuario')).toHaveLength(2);
+    expect(db.rows('usuarios')[0]).toMatchObject(original);
+    expect(db.rows('cuentas_acceso')).toEqual([account]);
+    expect(db.rows('reservas')).toEqual([reservation]);
+    expect(db.rows('sanciones')).toEqual([sanction]);
+    await expect(repository.setInstitutionalBlock(userId, false, null, 'Repetida', actor)).rejects.toThrow(ConflictException);
+    expect(db.rows('auditorias_usuario')).toHaveLength(2);
+  });
+
   it('does not equate a disabled access account with an inactive domain user', async () => {
     const { repository } = setup({
       cuentas_acceso: [{ usuarioId: userId, habilitada: false }],

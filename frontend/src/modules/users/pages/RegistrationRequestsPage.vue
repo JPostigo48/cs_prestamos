@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { defineAsyncComponent, ref, watch } from 'vue'
 import {
   listRegistrationRequests,
   approveRequest,
   rejectRequest,
-  getRegistrationEvidenceUrl,
   type RegistrationRequest,
 } from '../api/users-admin-api'
 import { errorMessage, useRemote } from '../../../shared/composables/useRemote'
@@ -13,11 +12,14 @@ import ModalDialog from '../../../shared/components/ModalDialog.vue'
 import StatusBadge from '../../../shared/components/StatusBadge.vue'
 import { ClipboardList, Check, X } from '@lucide/vue'
 import { ApiError } from '../../../shared/api/client'
-import { registrationEvidenceMetadata, registrationImageSource } from '../../auth/registration-image'
 import { registrationApprovalBlockers } from '../registration-review'
 import { useDebouncedText, usePeoplePage } from '../usePeoplePage'
 import { peopleError } from '../people-presentation'
 import PaginationControls from '../../../shared/components/PaginationControls.vue'
+import { dateTime } from '../../../shared/format'
+import { useSessionContext } from '../../auth/useSessionContext'
+const RegistrationEvidenceDialog = defineAsyncComponent(() => import('../components/RegistrationEvidenceDialog.vue'))
+const context = useSessionContext()
 const status = ref('PENDIENTE'),
   institutionalId = ref('')
 const { text: appliedId, composition: idComposition } = useDebouncedText(() => institutionalId.value, () => status.value)
@@ -26,6 +28,10 @@ const requests = usePeoplePage(
   (filters, page, limit, signal) => listRegistrationRequests({ ...filters, page: String(page), limit: String(limit) }, signal),
 )
 const statusLabel = { PENDIENTE: 'Pendiente', APROBADA: 'Aprobada', RECHAZADA: 'Rechazada' }
+const evidenceSelected = ref<RegistrationRequest | null>(null)
+watch([status, appliedId], () => { evidenceSelected.value = null }, { flush: 'sync' })
+watch(requests.loading, loading => { if (loading) evidenceSelected.value = null }, { flush: 'sync' })
+watch(context.active, active => { if (!active) evidenceSelected.value = null }, { flush: 'sync' })
 const selected = ref<RegistrationRequest | null>(null),
   approve = ref(true),
   reason = ref(''),
@@ -34,6 +40,7 @@ const selected = ref<RegistrationRequest | null>(null),
   notice = ref(''),
   uncertain = ref(false)
 const uncertainRequests = ref(new Set<string>())
+const unreadableImages = ref(new Set<string>())
 const verification = useRemote(async signal => {
   const item = selected.value
   if (!item) return null
@@ -55,85 +62,8 @@ async function verifyDecision() {
     error.value = peopleError(verification.error.value) || 'La consulta no confirmó una decisión. No vuelvas a enviar la solicitud de revisión.'
   }
 }
-const failedImages = ref(new Map<string, string>())
-const pdfUrls = ref(new Map<string, string>())
-const pdfLoading = ref(new Set<string>())
-const pdfErrors = ref(new Map<string, string>())
-const pdfControllers = new Map<string, AbortController>()
-const pdfTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const pdfDeadlines = new Map<string, number>()
-let pdfGeneration = 0
-function clearPdfs() {
-  pdfGeneration++
-  for (const controller of pdfControllers.values()) controller.abort()
-  for (const timer of pdfTimers.values()) clearTimeout(timer)
-  pdfControllers.clear()
-  pdfTimers.clear()
-  pdfDeadlines.clear()
-  pdfUrls.value.clear()
-  pdfLoading.value.clear()
-  pdfErrors.value.clear()
-}
-watch(requests.data, clearPdfs, { flush: 'sync' })
-onBeforeUnmount(clearPdfs)
-async function openPdf(item: RegistrationRequest, index: number) {
-  const key = `${item.id}:${index}`
-  if (pdfLoading.value.has(item.id)) return
-  const generation = pdfGeneration
-  // Storage signs for 15 minutes. Bound lifetime from BEFORE the request, not
-  // response receipt, so a slow response can never extend a link's validity.
-  const deadline = performance.now() + 14 * 60 * 1000
-  const controller = new AbortController()
-  pdfControllers.set(key, controller)
-  pdfUrls.value.delete(key)
-  pdfErrors.value.delete(key)
-  pdfLoading.value.add(item.id)
-  try {
-    const url = await getRegistrationEvidenceUrl(item.id, index, controller.signal)
-    if (generation !== pdfGeneration || controller.signal.aborted) return
-    if (performance.now() >= deadline) throw new Error('La preparación del enlace tardó demasiado. Vuelve a preparar el PDF.')
-    pdfUrls.value.set(key, url)
-    pdfDeadlines.set(key, deadline)
-    clearTimeout(pdfTimers.get(key))
-    pdfTimers.set(key, setTimeout(() => { pdfUrls.value.delete(key); pdfTimers.delete(key); pdfDeadlines.delete(key) }, Math.max(0, deadline - performance.now())))
-  } catch (cause) {
-    if (generation === pdfGeneration && !controller.signal.aborted) pdfErrors.value.set(key, peopleError(errorMessage(cause)))
-  } finally {
-    if (generation === pdfGeneration) { pdfLoading.value.delete(item.id); pdfControllers.delete(key) }
-  }
-}
-function consumePdf(event: MouseEvent, key: string) {
-  if (performance.now() >= (pdfDeadlines.get(key) ?? 0)) {
-    event.preventDefault()
-    pdfUrls.value.delete(key)
-    pdfErrors.value.set(key, 'El enlace venció. Vuelve a preparar el PDF.')
-    return
-  }
-  // Keep the href until native navigation has consumed this gesture, then discard it.
-  const generation = pdfGeneration
-  const consumed = pdfUrls.value.get(key)
-  setTimeout(() => {
-    if (generation !== pdfGeneration || pdfUrls.value.get(key) !== consumed) return
-    pdfUrls.value.delete(key)
-    clearTimeout(pdfTimers.get(key))
-    pdfTimers.delete(key)
-    pdfDeadlines.delete(key)
-  }, 0)
-}
-function imageSource(item: RegistrationRequest, index: number): string | null {
-  const source = item.evidence[index]?.information
-  return failedImages.value.get(`${item.id}:${index}`) === source ? null : registrationImageSource(source)
-}
 function blockers(item: RegistrationRequest): string[] {
-  const reasons = registrationApprovalBlockers(item)
-  if (
-    item.evidence?.length
-    && !item.evidence.some((evidence, index) =>
-      registrationEvidenceMetadata(evidence.information)?.kind === 'pdf'
-      || imageSource(item, index),
-    )
-  ) reasons.push('No se pudo visualizar una evidencia válida de vinculación. Solicita una imagen o PDF corregido.')
-  return [...new Set(reasons)]
+  return [...registrationApprovalBlockers(item), ...(unreadableImages.value.has(item.id) ? ['La imagen no pudo visualizarse.'] : [])]
 }
 function select(item: RegistrationRequest, value: boolean) {
   if (item.status !== 'PENDIENTE') return
@@ -171,16 +101,10 @@ async function confirm() {
   <section class="registration-page">
   <div class="requests-intro"><p class="muted">Revisa la vinculación institucional antes de aprobar una solicitud.</p><RouterLink to="/app/loans">Volver al panel</RouterLink></div>
   <div class="panel row request-filters" role="group" aria-label="Filtros de solicitudes">
-    <label
-      >Estado<select v-model="status">
-        <option value="PENDIENTE">Pendientes</option>
-        <option value="APROBADA">Aprobadas</option>
-        <option value="RECHAZADA">Rechazadas</option>
-        <option value="">Todos</option>
-      </select></label
-    ><label
-      >Identificador institucional exacto<input v-model="institutionalId" v-on="idComposition" maxlength="80" /></label
-    >
+    <div class="request-tabs" role="group" aria-label="Estado de solicitudes">
+      <button v-for="(label, key) in { PENDIENTE: 'Pendientes', APROBADA: 'Aprobadas', RECHAZADA: 'Rechazadas' }" :key="key" type="button" :aria-pressed="status === key" :class="{ primary: status === key }" @click="status = key">{{ label }}</button>
+    </div>
+    <label>Búsqueda exacta por CUI/ID<input v-model="institutionalId" v-on="idComposition" maxlength="80" /></label>
   </div>
   <p v-if="notice" class="notice" role="status">{{ notice }}</p>
   <h2 :ref="requests.resultsHeading" class="requests-results" tabindex="-1">Solicitudes<span v-if="requests.model.value && requests.model.value.total !== null"> ({{ requests.model.value.total }})</span></h2>
@@ -195,25 +119,9 @@ async function confirm() {
          <article v-for="item in requests.data.value.items" :key="item.id" class="panel request-card">
            <div class="request-identity"><h2>{{ item.name }}</h2>
            <p>{{ item.userType === 'DOCENTE' ? 'Profesor' : item.userType.replaceAll('_', ' ') }} · {{ item.institutionalId || 'Sin identificador' }}</p></div>
-           <StatusBadge :tone="item.status === 'PENDIENTE' ? 'warning' : item.status === 'APROBADA' ? 'success' : 'danger'">{{ statusLabel[item.status] }}</StatusBadge>
-           <details class="request-evidence"><summary><ClipboardList :size="16" aria-hidden="true" />Revisar evidencia de vinculación</summary><ul>
-            <li v-for="(_, index) in item.evidence" :key="index">
-               <template v-if="registrationEvidenceMetadata(item.evidence[index]?.information)?.kind === 'pdf'">
-               <button
-                 type="button"
-                 class="pdf-evidence"
-                 :disabled="pdfLoading.has(item.id)"
-                 @click="openPdf(item, index)"
-               >
-                 {{ pdfLoading.has(item.id) ? 'Preparando PDF…' : pdfErrors.has(`${item.id}:${index}`) ? 'Reintentar abrir PDF' : 'Abrir constancia PDF' }}
-                </button>
-                <p v-if="pdfErrors.has(`${item.id}:${index}`)" role="alert">{{ pdfErrors.get(`${item.id}:${index}`) }}</p>
-                <p v-if="pdfUrls.has(`${item.id}:${index}`)" role="status"><a :href="pdfUrls.get(`${item.id}:${index}`)" target="_blank" rel="noopener noreferrer" @click="consumePdf($event, `${item.id}:${index}`)">Ver PDF en una nueva pestaña</a> · Si no se abre, permite la nueva pestaña y vuelve a preparar el enlace.</p>
-               </template>
-               <img v-else-if="imageSource(item, index)" :src="imageSource(item, index)!" alt="Evidencia de vinculación presentada por el solicitante" class="max-h-64 max-w-full object-contain" @error="failedImages.set(`${item.id}:${index}`, item.evidence[index]!.information)" />
-              <p v-else>La evidencia no es una imagen PNG/JPEG válida o no pudo visualizarse. Solicita una imagen corregida; no se muestra el contenido crudo.</p>
-            </li>
-           </ul><p v-if="!item.evidence?.length">No se adjuntó información de vinculación.</p></details>
+            <StatusBadge :tone="item.status === 'PENDIENTE' ? 'warning' : item.status === 'APROBADA' ? 'success' : 'danger'">{{ statusLabel[item.status] }}</StatusBadge>
+            <button type="button" class="request-evidence" @click="evidenceSelected = item"><ClipboardList :size="16" aria-hidden="true" /> Ver evidencia</button>
+            <p class="request-reason">Solicitada: {{ dateTime(item.requestedAt) }}<template v-if="item.decisionAt"> · Decidida: {{ dateTime(item.decisionAt) }}</template><template v-if="item.decisionBy"> · Responsable: {{ item.decisionBy }}</template></p>
            <div v-if="item.status === 'PENDIENTE' && blockers(item).length" class="request-blockers" role="status"><p>No se puede aprobar:</p><ul><li v-for="message in blockers(item)" :key="message">{{ message }}</li></ul></div>
            <p v-if="item.rejectionReason" class="request-reason">Motivo: {{ item.rejectionReason }}</p>
            <div v-if="item.status === 'PENDIENTE'" class="row request-actions">
@@ -228,6 +136,7 @@ async function confirm() {
     ></RemoteState
   >
   <div :ref="requests.pager"><PaginationControls v-if="requests.model.value" :model="requests.model.value" :busy="requests.loading.value" label="Paginación de solicitudes" @page-change="requests.changePage" /></div>
+  <RegistrationEvidenceDialog v-if="context.active.value && evidenceSelected" :key="evidenceSelected.id" :request="evidenceSelected" @close="evidenceSelected = null" @image-error="unreadableImages.add(evidenceSelected.id)" />
   <ModalDialog
     v-if="selected"
     :title="uncertain ? 'Verificar decisión' : approve ? 'Aprobar solicitud' : 'Rechazar solicitud'"
@@ -261,7 +170,10 @@ async function confirm() {
 .requests-intro a { flex-shrink: 0; color: #2563eb; }
 .request-filters { align-items: end; gap: 12px; padding: 12px 16px; }
 .request-filters label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: #475569; }
-.request-filters label:nth-child(2) { flex: 0 1 360px; min-width: 0; }
+.request-filters { justify-content: space-between; flex-wrap: wrap; }
+.request-filters label { flex: 0 1 280px; min-width: 0; margin-left: auto; }
+.request-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.request-tabs button { padding: 8px 12px; }
 .application .request-filters :is(input,select) { height: 40px; font-size: 14px; font-weight: 400; padding: 8px 12px; }
 .application .requests-results { margin: 0 0 8px; }
 .request-list { display: grid; gap: 12px; }
@@ -269,7 +181,7 @@ async function confirm() {
 .application .request-identity h2 { font-size: 14px; margin: 0 0 4px; }
 .request-identity p { font-size: 12px; color: #64748b; }
 .request-card > .status-badge { align-self: start; justify-self: end; font-size: 12px; white-space: nowrap; }
-.request-evidence { grid-column: 1; font-size: 14px; color: #475569; line-height: 1.7; }
+.request-evidence { grid-column: 1; justify-self: start; font-size: 14px; color: #2563eb; }
 .request-evidence summary { color: #2563eb; cursor: pointer; font-weight: 600; }
 .request-evidence summary svg { display: inline; vertical-align: middle; margin-right: 6px; }
 .request-evidence ul { list-style: disc; padding-left: 20px; margin-top: 10px; }

@@ -17,6 +17,8 @@ import { GetUserLoanEligibilityUseCase } from '../src/modules/users/application/
 import { GetUserTrustProfileUseCase } from '../src/modules/users/application/use-cases/get-user-trust-profile.use-case.js';
 import { ListUserSanctionsUseCase } from '../src/modules/users/application/use-cases/list-user-sanctions.use-case.js';
 import { ListUsersUseCase } from '../src/modules/users/application/use-cases/list-users.use-case.js';
+import { UserRepository } from '../src/modules/users/domain/repositories/user.repository.js';
+import { InstitutionalBlockDto } from '../src/modules/users/presentation/dto/institutional-block.dto.js';
 import { AuthGuard } from '../src/modules/auth/presentation/guards/auth.guard.js';
 import { RolesGuard } from '../src/modules/auth/presentation/guards/roles.guard.js';
 import { AccessRole } from '../src/modules/auth/domain/entities/access-account.js';
@@ -50,6 +52,7 @@ const userWrites: [string, string, object][] = [
   ['patch', `/users/${id}`, { name: 'Ada Byron' }],
   ['delete', `/users/${id}`, {}],
   ['patch', `/users/${id}/affiliation-status`, { vinculacionVigente: false }],
+  ['patch', `/users/${id}/institutional-block`, { blocked: true, reason: 'MATRICULA', justification: 'Sin matrícula' }],
 ];
 const inventoryReads = [
   '/inventory/categories',
@@ -79,6 +82,7 @@ describe('CRUD controller permissions over HTTP, no DB', () => {
     deactivate: vi.fn().mockResolvedValue({ id, hasCurrentAffiliation: false }),
   };
   const reader = { execute: vi.fn().mockResolvedValue({ id }) };
+  const blockRepository = { setInstitutionalBlock: vi.fn().mockResolvedValue({ blocked: true }) };
 
   beforeAll(async () => {
     for (const name of Object.getOwnPropertyNames(
@@ -101,7 +105,7 @@ describe('CRUD controller permissions over HTTP, no DB', () => {
     ];
     Reflect.defineMetadata(
       'design:paramtypes',
-      [...readers, ManageUsersUseCase],
+      [...readers, ManageUsersUseCase, UserRepository],
       UsersController,
     );
     Reflect.defineMetadata(
@@ -116,6 +120,8 @@ describe('CRUD controller permissions over HTTP, no DB', () => {
       UsersController.prototype,
       'update',
     );
+    Reflect.defineMetadata('design:paramtypes', [String, InstitutionalBlockDto, Object],
+      UsersController.prototype, 'setInstitutionalBlock');
     Reflect.defineMetadata(
       'design:paramtypes',
       [String, UpdateCopyDto, Object],
@@ -139,6 +145,7 @@ describe('CRUD controller permissions over HTTP, no DB', () => {
       providers: [
         { provide: InventoryService, useValue: inventory },
         { provide: ManageUsersUseCase, useValue: manage },
+        { provide: UserRepository, useValue: blockRepository },
         ...readers.map((provide) => ({ provide, useValue: reader })),
       ],
     })
@@ -172,6 +179,20 @@ describe('CRUD controller permissions over HTTP, no DB', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  it('exige motivo/justificación y registra el actor autenticado para ADMIN', async () => {
+    await request(app.getHttpServer()).patch(`/users/${id}/institutional-block`)
+      .auth(AccessRole.ADMINISTRATOR, { type: 'bearer' })
+      .send({ blocked: true, justification: 'Sin matrícula' }).expect(400);
+    await request(app.getHttpServer()).patch(`/users/${id}/institutional-block`)
+      .auth(AccessRole.ADMINISTRATOR, { type: 'bearer' })
+      .send({ blocked: true, reason: 'MATRICULA', justification: 'Sin matrícula', actor: { accountId: 'attacker' } }).expect(400);
+    await request(app.getHttpServer()).patch(`/users/${id}/institutional-block`)
+      .auth(AccessRole.ADMINISTRATOR, { type: 'bearer' })
+      .send({ blocked: true, reason: 'MATRICULA', justification: 'Sin matrícula' }).expect(200);
+    expect(blockRepository.setInstitutionalBlock).toHaveBeenCalledWith(id, true, 'MATRICULA', 'Sin matrícula',
+      { accountId: 'account-ADMINISTRADOR', userId: id });
   });
 
   for (const role of [

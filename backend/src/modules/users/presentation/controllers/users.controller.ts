@@ -25,6 +25,7 @@ import {
 import { UserType } from '../../domain/entities/registration-request.js';
 import {
   LoanEligibilityResponseDto,
+  InstitutionalBlockResponseDto,
   TrustProfileResponseDto,
   SanctionResponseDto,
 } from '../dto/users-response.dto.js';
@@ -41,6 +42,9 @@ import { GetUserUseCase } from '../../application/use-cases/get-user.use-case.js
 import { ListUserSanctionsUseCase } from '../../application/use-cases/list-user-sanctions.use-case.js';
 import { ListUsersUseCase } from '../../application/use-cases/list-users.use-case.js';
 import { UpdateAffiliationStatusDto } from '../dto/update-affiliation-status.dto.js';
+import { InstitutionalBlockDto } from '../dto/institutional-block.dto.js';
+import { UserRepository } from '../../domain/repositories/user.repository.js';
+import { BadRequestException } from '@nestjs/common';
 import { AccessRole } from '../../../auth/domain/entities/access-account.js';
 import type { AuthenticatedIdentity } from '../../../auth/application/ports/auth.inputs.js';
 import { CurrentUser } from '../../../auth/presentation/decorators/current-user.decorator.js';
@@ -75,7 +79,28 @@ export class UsersController {
     private readonly listSanctions: ListUserSanctionsUseCase,
     private readonly listUsers: ListUsersUseCase,
     private readonly manageUsers: ManageUsersUseCase,
+    private readonly userRepository: UserRepository,
   ) {}
+
+  @Patch(':userId/institutional-block')
+  @Roles(AccessRole.ADMINISTRATOR)
+  @ApiHttpErrors(400, 404, 409)
+  @ApiBody({ type: InstitutionalBlockDto })
+  @ApiOkResponse({ type: InstitutionalBlockResponseDto })
+  @ApiOperation({ summary: 'Aplicar o levantar bloqueo institucional, sin modificar cuenta ni sanciones' })
+  @ApiExtension('x-implementation-status', 'implemented')
+  setInstitutionalBlock(
+    @Param('userId', new ParseUUIDPipe()) userId: string,
+    @Body() dto: InstitutionalBlockDto,
+    @CurrentUser() actor: AuthenticatedIdentity,
+  ) {
+    const justification = dto.justification?.trim();
+    if (!justification || justification.length > 2000 ||
+        (dto.blocked && !dto.reason) || (!dto.blocked && dto.reason !== undefined))
+      throw new BadRequestException('Indique un motivo institucional al aplicar y una justificación para cada transición.');
+    return this.userRepository.setInstitutionalBlock(userId, dto.blocked, dto.reason ?? null, justification,
+      { userId: actor.userId, accountId: actor.accountId });
+  }
 
   @ApiHttpErrors(400, 409)
   @Post()

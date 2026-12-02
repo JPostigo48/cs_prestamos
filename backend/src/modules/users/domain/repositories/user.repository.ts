@@ -5,6 +5,7 @@ import type {
   UserTrustProfile,
 } from '../entities/user.js';
 import type { AuditActor } from '../../../../shared/application/audit-actor.js';
+import type { BlockReason, InstitutionalBlock } from '../institutional-block.js';
 
 export type ManagedUserData = Pick<
   User,
@@ -12,6 +13,7 @@ export type ManagedUserData = Pick<
 > & { phone?: string | null };
 
 export abstract class UserRepository {
+  abstract setInstitutionalBlock(userId: string, blocked: boolean, reason: BlockReason | null, justification: string, actor: AuditActor): Promise<InstitutionalBlock>;
   abstract createManaged(
     data: ManagedUserData,
     actor: AuditActor,

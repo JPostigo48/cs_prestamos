@@ -35,6 +35,8 @@ export class RegistrationRequestResponseDto {
       'Motivos seguros que impiden aprobar una solicitud pendiente. Vacío si está completa o ya fue decidida. No contiene credenciales. Rechazar con motivo y solicitar un nuevo envío integral si hay bloqueos.',
   })
   approvalBlockers!: string[];
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, required: false }) decisionAt?: string | null;
+  @ApiProperty({ type: String, nullable: true, required: false }) decisionBy?: string | null;
 }
 
 export class RegistrationRequestsPageResponseDto extends PageMetadataDto {
@@ -95,8 +97,24 @@ export class EligibilitySuspensionResponseDto {
   sanctions!: EligibilitySuspensionReferenceDto[];
 }
 
+export class InstitutionalBlockActorResponseDto {
+  @ApiProperty({ type: String, format: 'uuid' }) accountId!: string;
+  @ApiProperty({ type: String, format: 'uuid' }) userId!: string;
+}
+
+export class InstitutionalBlockResponseDto {
+  @ApiProperty({ type: Boolean }) blocked!: boolean;
+  @ApiProperty({ type: String, nullable: true }) reason!: string | null;
+  @ApiProperty({ type: String, nullable: true }) justification!: string | null;
+  @ApiProperty({ type: InstitutionalBlockActorResponseDto, nullable: true }) actor!: InstitutionalBlockActorResponseDto | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) startedAt!: string | null;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) changedAt!: string | null;
+}
+
 export class LoanEligibilityResponseDto {
   @ApiProperty({ type: String, format: 'uuid' }) userId!: string;
+  @ApiProperty({ type: InstitutionalBlockResponseDto, description: 'Estado institucional vigente derivado de la auditoría; independiente de sanciones y vinculación.' })
+  institutionalBlock!: InstitutionalBlockResponseDto;
   @ApiProperty({ type: Boolean }) enabled!: boolean;
   @ApiProperty({ enum: UserType }) institutionalType!: UserType;
   @ApiProperty({ type: Boolean }) eligible!: boolean;

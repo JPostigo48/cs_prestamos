@@ -215,7 +215,7 @@ describe('lectura real de elegibilidad con repositorio offline', () => {
     expect(eligibility.activeSanctions?.map((s) => s.id)).toEqual([id(10)]);
     expect(db.rows('sanciones')).toHaveLength(4);
     expect(db.calls.map((call) => call.table)).toEqual([
-      'usuarios', 'sanciones', 'versiones_regla',
+      'usuarios', 'auditorias_usuario', 'sanciones', 'versiones_regla',
     ]);
     db.rows('usuarios')[0]!.vinculacionVigente = true;
     db.rows('usuarios')[0]!.confianza = '75.00';
@@ -230,8 +230,8 @@ describe('lectura real de elegibilidad con repositorio offline', () => {
       activeSanctions: [],
       suspension: { type: 'NINGUNA', endsAt: null, sanctions: [] },
     });
-    expect(db.calls.map((call) => call.table).slice(3)).toEqual([
-      'usuarios', 'sanciones',
+    expect(db.calls.map((call) => call.table).slice(4)).toEqual([
+      'usuarios', 'auditorias_usuario', 'sanciones',
     ]);
   });
 });

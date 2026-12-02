@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { CircleCheck } from '@lucide/vue'
+import ModalDialog from '../../../shared/components/ModalDialog.vue'
 import TermsPanel from './TermsPanel.vue'
 import { requestFullRegistration } from '../api/access-flows-api'
 import { errorMessage } from '../../../shared/composables/useRemote'
@@ -10,6 +12,7 @@ import type { AuthSession } from '../api/auth-api'
 import { ApiError } from '../../../shared/api/client'
 import { normalizeInstitutionalEmail, registrationErrors, isInstitutionalEmail } from '../registration-policy'
 const fieldErrors = ref<Record<string, string>>({})
+const fileInput = ref<HTMLInputElement | null>(null)
 const name = ref(''),
   email = ref(''),
   password = ref(''),
@@ -63,6 +66,10 @@ async function submit() {
     })
     confirmed.value = result.id
     password.value = ''
+    passwordVisible.value = false
+    evidence.value = ''
+    imageGeneration++
+    if (fileInput.value) fileInput.value.value = ''
   } catch (cause) {
     error.value = uncertain.value ? '' : registrationError(cause)
     if (cause instanceof ApiError && cause.status === 409) {
@@ -73,6 +80,7 @@ async function submit() {
     sending.value = false
   }
 }
+function closeSuccess() { window.location.assign('/login') }
 </script>
 <template>
   <form class="full-registration space-y-4" novalidate @submit.prevent="submit">
@@ -110,19 +118,16 @@ async function submit() {
           <option value="ADMINISTRATIVO">Personal administrativo</option>
         </select><span v-if="fieldErrors.userType" id="registration-userType-error" role="alert">{{ fieldErrors.userType }}</span></label
       >
-      <label>Identificador institucional<input v-model="institutionalId" required maxlength="80" :aria-invalid="!!fieldErrors.institutionalId" aria-describedby="registration-institutionalId-error" /><span v-if="fieldErrors.institutionalId" id="registration-institutionalId-error" role="alert">{{ fieldErrors.institutionalId }}</span></label>
+      <label>{{ userType === 'ESTUDIANTE' ? 'CUI' : 'Identificador institucional' }}<input v-model="institutionalId" required maxlength="80" :aria-invalid="!!fieldErrors.institutionalId" aria-describedby="registration-institutionalId-error" /><span v-if="fieldErrors.institutionalId" id="registration-institutionalId-error" role="alert">{{ fieldErrors.institutionalId }}</span></label>
       <label>Teléfono<input v-model="phone" required type="tel" maxlength="20" autocomplete="tel" :aria-invalid="!!fieldErrors.phone" aria-describedby="registration-phone-error" /><span v-if="fieldErrors.phone" id="registration-phone-error" role="alert">{{ fieldErrors.phone }}</span></label>
       <p id="registration-evidence-hint" class="full-row text-sm text-slate-600">{{ userType === 'ESTUDIANTE' ? 'Estudiantes: adjunta tu carné o constancia de matrícula vigente.' : 'Adjunta un documento que acredite tu vinculación institucional.' }} PNG/JPEG hasta 60 KiB o PDF hasta 10 MiB.</p>
-      <label class="full-row">Evidencia de vinculación<input type="file" accept="image/png,image/jpeg,application/pdf" :aria-invalid="!!fieldErrors.evidence" aria-describedby="registration-evidence-hint registration-evidence-error" required @change="selectImage" /><span v-if="fieldErrors.evidence" id="registration-evidence-error" role="alert">{{ fieldErrors.evidence }}</span></label>
+      <label class="full-row">Evidencia de vinculación<input ref="fileInput" type="file" accept="image/png,image/jpeg,application/pdf" :aria-invalid="!!fieldErrors.evidence" aria-describedby="registration-evidence-hint registration-evidence-error" required @change="selectImage" /><span v-if="fieldErrors.evidence" id="registration-evidence-error" role="alert">{{ fieldErrors.evidence }}</span></label>
       <p v-if="readingImage" class="full-row" role="status">Validando imagen…</p>
       <img v-if="evidence && !evidence.startsWith('data:application/pdf')" :src="evidence" alt="Vista previa de la evidencia seleccionada" class="full-row max-h-64 max-w-full object-contain" />
       <p v-if="evidence && evidence.startsWith('data:application/pdf')" class="full-row text-sm text-slate-600">PDF seleccionado y listo para enviar.</p>
       <div class="full-row"><TermsPanel :key="termsGeneration" @read="version = $event" /><p v-if="fieldErrors.termsVersionId" role="alert">{{ fieldErrors.termsVersionId }}</p></div>
     </fieldset>
     <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-800">{{ error }}</p>
-    <p v-if="confirmed" role="status">
-      Solicitud enviada y pendiente de revisión. Aún no puedes iniciar sesión.
-    </p>
     <p v-if="uncertain && !sending" role="alert">Hay un envío pendiente o de resultado incierto. Consulta con el personal antes de repetir. No se reintentará automáticamente.</p>
     <button
       :disabled="sending || readingImage || uncertain || !version || !evidence || !!confirmed"
@@ -131,6 +136,12 @@ async function submit() {
       {{ sending ? 'Enviando…' : 'Enviar solicitud' }}
     </button>
   </form>
+  <ModalDialog v-if="confirmed" title="Solicitud enviada" compact @close="closeSuccess">
+    <div class="space-y-4 text-center"><CircleCheck :size="48" class="mx-auto text-green-700" aria-hidden="true" />
+      <p>Tu solicitud está pendiente de revisión. Aún no puedes iniciar sesión. La revisión puede tardar de 1 a 4 días; si después de ese plazo no puedes ingresar, escribe a rarguelles@unsa.edu.pe o consulta con el operador de la sala de préstamos.</p>
+      <button type="button" class="rounded-lg bg-[#1e3a5f] px-5 py-3 text-white" @click="closeSuccess">Cerrar</button>
+    </div>
+  </ModalDialog>
 </template>
 <style scoped>
 .full-registration fieldset label {

@@ -171,7 +171,10 @@ export function inMemoryPrisma(initial: Record<string, Row[]> = {}) {
       if (plan.operation === 'select' && plan.order)
         selected.sort((a, b) => {
           for (const { key, direction } of plan.order!) {
-            const comparison = String(a[key]).localeCompare(String(b[key]));
+            const left = comparable(a[key]);
+            const right = comparable(b[key]);
+            const comparison = typeof left === 'number' && typeof right === 'number'
+              ? Math.sign(left - right) : String(left).localeCompare(String(right));
             if (comparison)
               return direction === 'desc' ? -comparison : comparison;
           }

@@ -2,6 +2,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import { Temporal } from 'temporal-polyfill';
 import { isEmail } from 'class-validator';
 import { param } from '@prisma/orm-postgres/relational-core/expression';
+import { registrationDecisionHistory } from './registration-decision-history.js';
 import { isRegistrationImage } from '../../../../../shared/domain/registration-image.js';
 import { registrationEvidenceMetadata } from '../../../../../shared/domain/registration-evidence.js';
 import type { AuditActor } from '../../../../../shared/application/audit-actor.js';
@@ -386,21 +387,44 @@ export class PrismaRegistrationRequestRepository extends RegistrationRequestRepo
       )
         throw new Error('Invalid registration list snapshot');
       const total = Number(snapshot.total);
-      const rows: unknown = JSON.parse(snapshot.items);
+      const rows: any = JSON.parse(snapshot.items);
       if (
         !/^\d+$/.test(snapshot.total) || !Number.isSafeInteger(total) ||
         !Array.isArray(rows) || rows.length > filters.limit
       )
         throw new Error('Invalid registration list snapshot');
+      const ids = rows.map((row: any) => row.id as string);
+      const pendingVersions = rows.filter((row: any) => row.estado === 'PENDIENTE' && row.versionTerminosId)
+        .map((row: any) => row.versionTerminosId as string);
+      const [evidences, versions, audits] = await Promise.all([
+        ids.length ? tx.query(this.prisma.sql.public.evidencias_vinculacion.select('solicitudRegistroId', 'informacion')
+          .where((r, f) => f.in(r.solicitudRegistroId, ids)).build()) : [],
+        pendingVersions.length ? tx.query(this.prisma.sql.public.versiones_terminos.select('id')
+          .where((r, f) => f.in(r.id, [...new Set(pendingVersions)])).build()) : [],
+        ids.length ? tx.query(this.prisma.sql.public.auditorias_usuario
+          .select('id', 'solicitudRegistroId', 'accion', 'fecha', 'datosNuevos')
+          .where((r, f) => f.in(r.solicitudRegistroId, ids))
+          .where((r, f) => f.in(r.accion, ['SOLICITUD_APROBADA', 'SOLICITUD_RECHAZADA', 'SOLICITUD_ACTUALIZADA']))
+          .build()) : [],
+      ]);
+      const versionIds = new Set(versions.map((version: any) => version.id));
+      const decisions = registrationDecisionHistory(rows, audits);
+      const actorIds = [...new Set([...decisions.values()].map(d => d.actorId).filter((id): id is string => !!id))];
+      const actors = actorIds.length ? await tx.query(this.prisma.sql.public.usuarios.select('id', 'nombre')
+        .where((r, f) => f.in(r.id, actorIds)).build()) : [];
+      const names = new Map(actors.map((actor: any) => [actor.id, actor.nombre]));
       return {
-        items: await Promise.all(rows.map((row) => this.withEvidence(
-          {
-            ...row,
-            // JSON bypasses the native timestamp codec; restore its domain type.
-            fechaSolicitud: Temporal.Instant.from(row.fechaSolicitud),
-          },
-          tx,
-        ))),
+        items: await Promise.all(rows.map(async (row: any) => {
+          const evidence = evidences.filter((e: any) => e.solicitudRegistroId === row.id);
+          const mapped = await this.map({ ...row, fechaSolicitud: Temporal.Instant.from(row.fechaSolicitud) }, evidence, versionIds.has(row.versionTerminosId));
+          const decision = decisions.get(row.id);
+          return { ...mapped,
+            // Never send evidence payloads in a list. Fetch only the selected request.
+            evidence: evidence.map((e: any) => ({ information: registrationEvidenceMetadata(e.informacion)?.kind === 'pdf' ? 'pdf' : 'image' })),
+            decisionAt: decision?.at ?? null,
+            decisionBy: decision?.actorId ? names.get(decision.actorId) ?? null : null,
+          };
+        })),
         total,
         page: filters.page,
         limit: filters.limit,

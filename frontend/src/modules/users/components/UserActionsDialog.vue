@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { findAccount, updateRole } from '../api/users-admin-api'
 import { getSanctions, type UserProfile } from '../api/student-api'
+import { setInstitutionalBlock, verifyInstitutionalBlock } from '../api/institutional-block-api'
+import type { InstitutionalBlock } from '../api/loan-eligibility'
 import { suspendUser, liftSanction, listSuspensionRules, type SanctionDetail } from '../../trust/api/trust-api'
 import { getSession } from '../../auth/api/auth-api'
 import { ApiError } from '../../../shared/api/client'
@@ -20,13 +22,14 @@ const emit = defineEmits<{ close: []; changed: [] }>()
 const isAdmin = getSession()?.user.role === 'ADMINISTRADOR'
 const account = useRemote((signal) => findAccount(props.user.id, signal), () => props.user.id, isAdmin)
 const sanctions = useRemote((signal) => getSanctions(props.user.id, signal), () => props.user.id, false)
+const eligibility = useRemote((signal) => verifyInstitutionalBlock(props.user.id, signal), () => props.user.id, false)
 const rules = useRemote(listSuspensionRules, () => isAdmin, false)
 const ruleId = ref('')
 const selectedRule = computed(() => rules.data.value?.find(rule => rule.ruleId === ruleId.value))
-const section = ref<'account' | 'suspend' | 'sanctions'>('account')
+const section = ref<'account' | 'suspend' | 'block' | 'sanctions'>('account')
 watch(section, value => {
   if (!isAdmin) return
-  const source = value === 'suspend' ? rules : value === 'sanctions' ? sanctions : null
+  const source = value === 'suspend' ? rules : value === 'sanctions' ? sanctions : value === 'block' ? eligibility : null
   if (source && !source.data.value && !source.error.value && !source.loading.value) void source.refresh()
 })
 const actionableSanctions = computed(() => sanctions.data.value?.filter(s => ['ACTIVA', 'PROGRAMADA'].includes(s.status)) ?? [])
@@ -49,6 +52,8 @@ const sending = ref(false),
   error = ref(''),
   notice = ref('')
 const checkedSanction = ref<SanctionDetail | null>(null)
+const blockReason = ref<Exclude<InstitutionalBlock['reason'], null> | ''>('')
+const blockJustification = ref('')
 watch([section, sanctionId], () => { checkedSanction.value = null }, { flush: 'sync' })
 const canLift = computed(() => actionableSanctions.value.some(s => s.id === sanctionId.value)
   && checkedSanction.value?.id === sanctionId.value
@@ -58,7 +63,7 @@ function checkSanction() {
   checkedSanction.value = null
   detailRevision.value++
 }
-async function run(action: 'role' | 'suspend' | 'lift') {
+async function run(action: 'role' | 'suspend' | 'block' | 'lift') {
   if (sending.value || !isAdmin || (action === 'role' && uncertainRole.value)) return
   sending.value = true
   error.value = ''
@@ -80,6 +85,17 @@ async function run(action: 'role' | 'suspend' | 'lift') {
       reason.value = ''
       notice.value = 'Suspensión confirmada por el servidor.'
       if (sanctions.data.value) await sanctions.refresh()
+    } else if (action === 'block') {
+      const previous = eligibility.data.value?.institutionalBlock
+      if (!previous || pendingMutation('block:' + props.user.id)) throw new Error('Consulta la habilitación institucional antes de actuar.')
+      const blocked = !previous.blocked
+      if (blocked && !blockReason.value) throw new Error('Selecciona el motivo institucional.')
+      if (!blockJustification.value.trim()) throw new Error('Fundamenta la decisión.')
+      await setInstitutionalBlock(props.user.id, blocked, blocked ? blockReason.value as InstitutionalBlock['reason'] : null, blockJustification.value)
+      await eligibility.refresh()
+      blockJustification.value = ''
+      blockReason.value = ''
+      notice.value = blocked ? 'Bloqueo institucional confirmado.' : 'Bloqueo institucional levantado.'
     } else {
       if (
         !canLift.value || pendingMutation('lift:' + sanctionId.value) ||
@@ -105,7 +121,7 @@ async function run(action: 'role' | 'suspend' | 'lift') {
   <ModalDialog title="Administrar usuario" :subtitle="user.name" :busy="sending" @close="emit('close')">
     <div v-if="isAdmin" class="user-administration">
     <div class="user-summary"><UserRound :size="22" aria-hidden="true" /><div><p>{{ user.userType }} · {{ user.institutionalId || 'Sin identificador institucional' }}</p></div><StatusBadge :tone="user.trustPercentage >= 80 ? 'info' : 'warning'">{{ user.trustPercentage }} %</StatusBadge></div>
-    <nav class="management-tabs" aria-label="Gestión del usuario"><button :aria-pressed="section === 'account'" :disabled="sending" @click="section = 'account'"><ShieldCheck :size="16" aria-hidden="true" /> Cuenta y rol</button><button :aria-pressed="section === 'suspend'" :disabled="sending" @click="section = 'suspend'"><Ban :size="16" aria-hidden="true" /> Suspender</button><button :aria-pressed="section === 'sanctions'" :disabled="sending" @click="section = 'sanctions'"><Scale :size="16" aria-hidden="true" /> Sanciones</button></nav>
+    <nav class="management-tabs" aria-label="Gestión del usuario"><button :aria-pressed="section === 'account'" :disabled="sending" @click="section = 'account'"><ShieldCheck :size="16" aria-hidden="true" /> Cuenta y rol</button><button :aria-pressed="section === 'suspend'" :disabled="sending" @click="section = 'suspend'"><Ban :size="16" aria-hidden="true" /> Suspender</button><button :aria-pressed="section === 'block'" :disabled="sending" @click="section = 'block'"><Ban :size="16" aria-hidden="true" /> Bloquear</button><button :aria-pressed="section === 'sanctions'" :disabled="sending" @click="section = 'sanctions'"><Scale :size="16" aria-hidden="true" /> Sanciones</button></nav>
     <section v-show="section === 'account'" class="management-section stack">
       <h3>Cuenta, correo y rol de acceso</h3>
       <p class="muted">El rol de acceso es independiente del tipo institucional.</p>
@@ -147,6 +163,25 @@ async function run(action: 'role' | 'suspend' | 'lift') {
       <label>Motivo<textarea v-model="reason" required maxlength="2000" :disabled="sending" /></label>
       <p v-if="pendingMutation('suspend:' + user.id)" role="status">Resultado incierto. Conserva el motivo y consulta las sanciones antes de actuar; no se reenviará.</p>
       <button class="danger-action" :disabled="sending || !selectedRule || !!rules.error.value || rules.loading.value || !reason.trim() || pendingMutation('suspend:' + user.id)">Confirmar solicitud de suspensión</button>
+    </form>
+    <form v-show="section === 'block'" class="management-section stack" @submit.prevent="run('block')">
+      <h3>Bloqueo institucional</h3>
+      <p>Independiente de sanciones, confianza, vinculación y cuenta. Conserva historial y devoluciones; las reservas existentes no se cancelan ni se entregan mientras dure el bloqueo y vencen normalmente.</p>
+      <RemoteState :loading="eligibility.loading.value" :error="peopleError(eligibility.error.value)" @retry="eligibility.refresh">
+        <template v-if="eligibility.data.value?.institutionalBlock">
+          <p role="status">{{ eligibility.data.value.institutionalBlock.blocked ? 'Bloqueado' : 'Sin bloqueo institucional' }}</p>
+          <template v-if="eligibility.data.value.institutionalBlock.blocked">
+            <p>Motivo: {{ eligibility.data.value.institutionalBlock.reason }}. {{ eligibility.data.value.institutionalBlock.justification }}</p>
+            <p>Aplicado: {{ dateTime(eligibility.data.value.institutionalBlock.startedAt!) }} · Actor: {{ eligibility.data.value.institutionalBlock.actor?.accountId }} · Actualizado: {{ dateTime(eligibility.data.value.institutionalBlock.changedAt!) }}</p>
+          </template>
+          <label v-else>Motivo institucional<select v-model="blockReason" required :disabled="sending"><option value="">Seleccionar</option><option value="MATRICULA">Matrícula</option><option value="VINCULACION">Vinculación</option><option value="NO_ACREDITACION">No acreditación</option><option value="OTRA">Otra justificada</option></select></label>
+          <p v-if="!eligibility.data.value.institutionalBlock.blocked && eligibility.data.value.institutionalBlock.changedAt">Último levantamiento: {{ eligibility.data.value.institutionalBlock.justification }} · {{ dateTime(eligibility.data.value.institutionalBlock.changedAt) }} · Actor: {{ eligibility.data.value.institutionalBlock.actor?.accountId }}</p>
+          <label>Justificación<textarea v-model="blockJustification" required maxlength="2000" :disabled="sending" /></label>
+          <button class="primary" :disabled="sending || !blockJustification.trim() || (!eligibility.data.value.institutionalBlock.blocked && !blockReason) || pendingMutation('block:' + user.id)">Confirmar {{ eligibility.data.value.institutionalBlock.blocked ? 'levantamiento' : 'bloqueo' }}</button>
+        </template>
+      </RemoteState>
+      <p v-if="pendingMutation('block:' + user.id)" role="status">Resultado incierto: consulta la habilitación antes de repetir. No se reenviará automáticamente.</p>
+      <button v-if="pendingMutation('block:' + user.id)" type="button" @click="eligibility.refresh">Consultar habilitación</button>
     </form>
     <form v-show="section === 'sanctions'" class="management-section stack" @submit.prevent="run('lift')">
       <h3>Levantar sanción</h3>

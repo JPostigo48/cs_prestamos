@@ -15,9 +15,8 @@
       <div class="mt-5 space-y-4">
         <button
           type="button"
-          :disabled="loading"
-          class="flex min-h-11 w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-white px-4 text-sm font-medium shadow-sm transition enabled:hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-          @click="emit('google')"
+          disabled
+          class="flex min-h-11 w-full items-center justify-center gap-3 rounded-xl border border-slate-300 bg-slate-100 px-4 text-sm font-medium text-slate-500 opacity-60 cursor-not-allowed"
         >
           <img src="/images.png" alt="" class="h-5 w-5 object-contain" />
           Continuar con Google

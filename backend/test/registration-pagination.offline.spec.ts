@@ -36,8 +36,9 @@ describe('H4 registration pagination, offline only', () => {
     const snapshots = await query.mock.results[0]!.value;
     expect(JSON.parse(snapshots[0]!.items)).toHaveLength(20);
     expect(db.calls.filter(c => c.table === 'solicitudes_registro')).toHaveLength(1);
-    expect(db.calls.filter(c => c.table === 'evidencias_vinculacion')).toHaveLength(20);
-    expect(db.calls).toHaveLength(21);
+    expect(db.calls.filter(c => c.table === 'evidencias_vinculacion')).toHaveLength(1);
+    expect(db.calls.filter(c => c.table === 'auditorias_usuario')).toHaveLength(1);
+    expect(db.calls).toHaveLength(3);
     expect(db.rows('solicitudes_registro')).toEqual(rows);
   });
 

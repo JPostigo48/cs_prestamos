@@ -24,6 +24,8 @@ export function registrationApprovalBlockers(request: RegistrationRequest): stri
   if (
     !Array.isArray(request.evidence)
     || !request.evidence.some((item) =>
+      (blockers?.length === 0 && (item?.information === 'image' || item?.information === 'pdf'))
+      ||
       registrationImageSource(item?.information)
       || registrationEvidenceMetadata(item?.information)?.kind === 'pdf',
     )

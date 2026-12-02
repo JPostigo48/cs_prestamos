@@ -31,4 +31,6 @@ export type RegistrationRequest = {
   approvedUserId: string | null;
   evidence: AffiliationEvidence[];
   approvalBlockers: string[];
+  decisionAt?: Date | null;
+  decisionBy?: string | null;
 };

@@ -59,12 +59,15 @@ const status = computed(() => states[state.value])
 const endsAt = computed(() => suspension.value?.type === 'TEMPORAL' ? suspension.value.endsAt : null)
 const otherReasons = computed(() => suspension.value?.sanctions.length ? reasons.value.filter(reason => reason !== 'SANCION_ACTIVA') : reasons.value)
 const reasonLabels = new Map([
+  ['BLOQUEO_INSTITUCIONAL', 'Existe un bloqueo institucional de préstamos, independiente de las sanciones. Puedes consultar tu historial y devolver préstamos iniciados.'],
   ['VINCULACION_NO_VIGENTE', 'Tu vinculación institucional no está vigente. Consulta con el personal si necesitas actualizarla.'],
   ['CONFIANZA_INSUFICIENTE', 'Tu nivel de confianza no alcanza el mínimo para préstamos.'],
   ['SANCION_ACTIVA', 'La consulta indica una sanción vigente, pero no confirma el tipo ni el plazo.'],
 ])
 const reasonLabelsToShow = computed(() => {
-  const known = otherReasons.value.flatMap(code => reasonLabels.get(code) ?? [])
+  const known = otherReasons.value.flatMap(code => code === 'BLOQUEO_INSTITUCIONAL' && props.eligibility?.institutionalBlock?.blocked
+    ? [`${reasonLabels.get(code)} Motivo: ${props.eligibility.institutionalBlock.reason}. ${props.eligibility.institutionalBlock.justification}`]
+    : reasonLabels.get(code) ?? [])
   const unknown = otherReasons.value.length - known.length
   if (unknown === 1) known.push('Hay otro motivo registrado. Consulta con el personal para conocerlo.')
   if (unknown > 1) known.push(`Hay ${unknown} motivos adicionales registrados. Consulta con el personal para conocerlos.`)
@@ -119,7 +122,7 @@ const reasonLabelsToShow = computed(() => {
         </section>
         <section class="eligibility-criteria">
           <h3>Qué se revisa</h3>
-          <p>La habilitación general depende de tu vinculación institucional, tu confianza y si tienes una suspensión vigente. No indica el estado de tu cuenta de acceso.</p>
+          <p>La habilitación general depende de tu vinculación institucional, tu confianza, el bloqueo institucional y si tienes una suspensión vigente. No indica el estado de tu cuenta de acceso.</p>
           <p>Para cada reserva también cuentan los términos aceptados, tu cupo y que el recurso esté disponible.</p>
           <p v-if="suspension?.sanctions.length">Para apelar, la sanción debe ser propia, no estar absuelta, estar asociada a un incumplimiento y seguir dentro del plazo. Se admite un recurso por incumplimiento.</p>
         </section>

@@ -35,41 +35,38 @@ for (const role of ['OPERADOR', 'ADMINISTRADOR']) {
       assert.match(text(app.root), /Solicitante request/); assert.equal(calls.length, 2)
       assert.match(calls[1], /institutionalId=DOC-1&page=1&limit=20/)
       await model(input, 'DOC-1'); t.mock.timers.tick(300); await flush(); assert.equal(calls.length, 2)
-      await model(find(app.root, 'select'), ''); assert.equal(calls.length, 3)
-      assert.doesNotMatch(calls[2], /status=/)
+      await event(find(app.root, 'button', 'Aprobadas'), 'click'); assert.equal(calls.length, 3)
+      assert.match(calls[2], /status=APROBADA/)
     } finally { app.unmount() }
   })
-  test(`${role}: PDF error outside decision modal, accessible retry, one signature per gesture, renewal and safe native link`, async () => {
+  test(`${role}: PDF solo en modal, error y reintento, enlace firmado seguro`, async () => {
     auth.saveSession(session(role))
     let signCalls = 0, resolveSign
     globalThis.fetch = async url => {
       if (url.includes('/evidence/')) {
         signCalls++
         if (signCalls === 1) return Response.json({ message: 'No se pudo generar el acceso a la evidencia.' }, { status: 422 })
-        return new Promise(resolve => { resolveSign = () => resolve(Response.json({ url: signed(String(signCalls)) })) })
+        return Response.json({ url: signed(String(signCalls)) })
       }
+      if (String(url).endsWith('/request')) return Response.json(item())
       return Response.json(page([item(), item('other')]))
     }
     const app = mount(Page)
     try {
       await flush()
-      const first = () => findAll(app.root, n => n.tag === 'button' && text(n).includes('constancia PDF'))[0]
-      await event(first(), 'click')
-      assert.equal(find(app.root, 'dialog'), undefined)
-      assert.match(text(find(app.root, 'article')), /No se pudo generar/)
-      assert.ok(find(app.root, 'button', 'Reintentar abrir PDF'))
-      const retry = find(app.root, 'button', 'Reintentar abrir PDF')
-      const pending = event(retry, 'click'); await flush()
-      await event(retry, 'click'); assert.equal(signCalls, 2)
-      assert.equal(retry.props.disabled, true)
-      resolveSign(); await pending
-      let link = find(app.root, 'a', 'Ver PDF')
+      assert.equal(signCalls, 0)
+      await event(find(app.root, 'button', 'Ver evidencia'), 'click'); await flush()
+      assert.equal(signCalls, 1)
+      const dialog = find(app.root, 'dialog')
+      assert.match(text(dialog), /No se pudo generar/)
+      await event(find(dialog, 'button', 'Reintentar'), 'click'); await flush()
+      assert.equal(signCalls, 2)
+      const link = find(dialog, 'a', 'Abrir PDF')
       assert.equal(link.props.href, signed('2')); assert.equal(link.props.target, '_blank'); assert.equal(link.props.rel, 'noopener noreferrer')
-      await event(link, 'click'); await new Promise(resolve => setTimeout(resolve, 5)); await flush()
-      assert.equal(find(app.root, 'a', 'Ver PDF'), undefined)
-      const renew = event(first(), 'click'); await flush(); assert.equal(signCalls, 3)
-      resolveSign(); await renew
-      assert.equal(find(app.root, 'a', 'Ver PDF').props.href, signed('3'))
+      await event(find(dialog, 'button', 'Cerrar'), 'click')
+      assert.equal(find(app.root, 'iframe'), undefined)
+      await event(find(app.root, 'button', 'Ver evidencia'), 'click'); await flush()
+      assert.equal(signCalls, 3)
       assert.doesNotMatch(JSON.stringify([...Array(localStorage.length)].map((_, i) => localStorage.getItem(localStorage.key(i)))), /token=/)
     } finally { app.unmount() }
   })
@@ -181,7 +178,7 @@ test('aprobar evidencia utilizable envía una sola decisión y confirma la cuent
   const app = mount(Page)
   try {
     await flush()
-    assert.equal(find(app.root, 'img').props.src, png)
+    assert.ok(find(app.root, 'button', 'Ver evidencia'))
     await event(find(app.root, 'button', 'Aprobar vinculación'), 'click')
     const modal = find(app.root, 'dialog')
     assert.match(text(modal), /DOC-1.*crea el usuario y su cuenta/)
@@ -196,33 +193,35 @@ test('aprobar evidencia utilizable envía una sola decisión y confirma la cuent
     assert.doesNotMatch(text(app.root), /new-user|Crear cuenta de acceso|base64/)
   } finally { app.unmount() }
 })
-test('PDF signature canceled by refresh, no stale link or error; rejection still works while signing', async () => {
+test('PDF signature canceled by closing, no stale link or error; rejection still works after closing', async () => {
   let finish, signal
   globalThis.fetch = async (url, options) => {
     if (url.includes('/evidence/')) { signal = options.signal; return new Promise(resolve => { finish = () => resolve(Response.json({ url: signed() })) }) }
+    if (url.endsWith('/request')) return Response.json(item())
     if (url.endsWith('/reject')) return Response.json({ ...item(), status: 'RECHAZADA' })
     return Response.json(page([item()]))
   }
   const app = mount(Page)
   try {
-    await flush(); const preparing = event(find(app.root, 'button', 'Abrir constancia PDF'), 'click'); await flush()
+    await flush(); await event(find(app.root, 'button', 'Ver evidencia'), 'click'); await flush()
+    await event(find(find(app.root, 'dialog'), 'button', 'Cerrar'), 'click')
     await event(find(app.root, 'button', 'Rechazar'), 'click')
-    await event(find(app.root, 'dialog').children.find(n => n.tag === 'form') ?? find(find(app.root, 'dialog'), 'form'), 'submit')
+    await event(find(find(app.root, 'dialog'), 'form'), 'submit')
     assert.equal(signal.aborted, true)
-    finish(); await preparing
-    assert.equal(find(app.root, 'a', 'Ver PDF'), undefined)
+    finish(); await flush()
+    assert.equal(find(app.root, 'iframe'), undefined)
     assert.equal(find(app.root, 'dialog'), undefined); assert.match(text(app.root), /Rechazo confirmado/)
   } finally { app.unmount() }
 })
 test('unused signed link is discarded before 15-minute expiry', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  globalThis.fetch = async url => Response.json(url.includes('/evidence/') ? { url: signed() } : page([item()]))
+  globalThis.fetch = async url => Response.json(url.includes('/evidence/') ? { url: signed() } : url.endsWith('/request') ? item() : page([item()]))
   const app = mount(Page)
   try {
-    await flush(); await event(find(app.root, 'button', 'Abrir constancia PDF'), 'click')
-    assert.ok(find(app.root, 'a', 'Ver PDF'))
+    await flush(); await event(find(app.root, 'button', 'Ver evidencia'), 'click'); await flush()
+    assert.ok(find(app.root, 'a', 'Abrir PDF'))
     t.mock.timers.tick(15 * 60 * 1000); await flush()
-    assert.equal(find(app.root, 'a', 'Ver PDF'), undefined)
+    assert.equal(find(app.root, 'a', 'Abrir PDF'), undefined)
   } finally { app.unmount() }
 })
 test('PDF URLs require HTTPS, signed storage path, registration document and token', async () => {
@@ -306,31 +305,45 @@ test('mounted form normalizes uppercase email but preserves legitimate edge whit
         await event(find(app.root, 'form'), 'submit')
         assert.equal(sent.email, 'user@unsa.edu.pe'); assert.equal(sent.password, ' legitimate password ')
         assert.equal(sent.userType, userType); assert.equal(sent.institutionalId, 'DOC-VALID')
+        const success = find(app.root, 'dialog')
+        assert.match(text(success), /pendiente de revisión.*Aún no puedes iniciar sesión.*1 a 4 días/)
+        assert.match(text(success), /rarguelles@unsa.edu.pe/)
+        assert.equal(inputs[2].value, '')
+        assert.equal(inputs.find(n => n.props.type === 'file').value, '')
+        await event(find(app.root, 'form'), 'submit')
+        assert.equal(findAll(app.root, n => n.tag === 'dialog').length, 1)
+        let redirected = ''
+        window.location = { assign: path => { redirected = path } }
+        await event(find(success, 'button', 'Cerrar'), 'click')
+        assert.equal(redirected, '/login')
       } finally { app.unmount() }
     }
   } finally { globalThis.Image = previousImage }
 })
-test('PDF preparation supports concurrent different records, serializes documents of same record and approval invalidates outstanding signing', async () => {
+test('PDF preparation uses one shared dialog; switching records aborts outstanding signing', async () => {
   const first = item('first'); first.evidence.push({ information: pdf })
   const second = item('second')
   const pending = [], calls = []
   globalThis.fetch = async (url, options) => {
     if (url.includes('/evidence/')) { calls.push(url); return new Promise(resolve => pending.push({ signal: options.signal, finish: () => resolve(Response.json({ url: signed() })) })) }
-    if (url.endsWith('/approve')) return Response.json({ request: { ...second, status: 'APROBADA' }, user: { id: 'created-user' } })
+    if (url.endsWith('/first')) return Response.json(first)
+    if (url.endsWith('/second')) return Response.json(second)
     return Response.json(page([first, second]))
   }
   const app = mount(Page)
   try {
     await flush()
-    const buttons = findAll(app.root, n => n.tag === 'button' && text(n).includes('constancia PDF'))
-    const a = event(buttons[0], 'click'); await flush()
-    await event(buttons[1], 'click'); assert.equal(calls.length, 1)
-    const b = event(buttons[2], 'click'); await flush(); assert.equal(calls.length, 2)
-    await event(findAll(app.root, n => n.tag === 'button' && text(n).includes('Aprobar vinculación'))[1], 'click')
-    await event(find(find(app.root, 'dialog'), 'form'), 'submit')
-    assert.ok(pending.every(p => p.signal.aborted))
-    for (const p of pending) p.finish()
-    await Promise.all([a, b]); await flush()
-    assert.equal(find(app.root, 'a', 'Ver PDF'), undefined); assert.match(text(app.root), /Solicitud aprobada/)
+    const buttons = findAll(app.root, n => n.tag === 'button' && text(n).includes('Ver evidencia'))
+    await event(buttons[0], 'click'); await flush()
+    assert.equal(calls.length, 1)
+    assert.equal(findAll(app.root, n => n.tag === 'dialog').length, 1)
+    await event(find(find(app.root, 'dialog'), 'button', 'Cerrar'), 'click')
+    assert.ok(pending[0].signal.aborted)
+    await event(buttons[1], 'click'); await flush()
+    assert.equal(calls.length, 2)
+    assert.match(text(find(app.root, 'dialog')), /Solicitante second/)
+    pending.forEach(p => p.finish()); await flush()
+    assert.equal(findAll(app.root, n => n.tag === 'dialog').length, 1)
+    assert.ok(find(app.root, 'a', 'Abrir PDF'))
   } finally { app.unmount() }
 })

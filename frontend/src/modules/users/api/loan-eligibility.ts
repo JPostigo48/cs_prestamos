@@ -17,9 +17,32 @@ export interface EligibilitySuspension {
 export interface LoanEligibility {
   userId: string
   enabled: boolean
+  institutionalBlock?: InstitutionalBlock
   reasons?: string[]
   /** Null when the older response has no projection or the projection cannot be verified. */
   suspension: EligibilitySuspension | null
+}
+
+export interface InstitutionalBlock {
+  blocked: boolean
+  reason: 'MATRICULA' | 'VINCULACION' | 'NO_ACREDITACION' | 'OTRA' | null
+  justification: string | null
+  actor: { accountId: string; userId: string } | null
+  startedAt: string | null
+  changedAt: string | null
+}
+
+function readInstitutionalBlock(value: unknown): InstitutionalBlock | undefined {
+  if (value === undefined) return undefined // respuesta legada
+  if (!record(value) || typeof value.blocked !== 'boolean' ||
+      !(value.reason === null || ['MATRICULA', 'VINCULACION', 'NO_ACREDITACION', 'OTRA'].includes(String(value.reason))) ||
+      !(value.justification === null || typeof value.justification === 'string') ||
+      !(value.actor === null || (record(value.actor) && typeof value.actor.accountId === 'string' && typeof value.actor.userId === 'string')) ||
+      !(value.startedAt === null || validInstant(value.startedAt)) ||
+      !(value.changedAt === null || validInstant(value.changedAt)) ||
+      (value.blocked && (!value.reason || !value.justification || !value.actor || !value.startedAt || !value.changedAt)))
+    throw new ApiError('Bloqueo institucional no verificable.', 0)
+  return value as unknown as InstitutionalBlock
 }
 
 function readSuspension(value: unknown): EligibilitySuspension | null {
@@ -55,8 +78,11 @@ export function readLoanEligibility(value: unknown, owner: string): LoanEligibil
     throw new ApiError('Respuesta de habilitación no verificable.', 0)
   }
   const reasons = Array.isArray(value.reasons) ? [...new Set<string>(value.reasons)] : undefined
+  const institutionalBlock = readInstitutionalBlock(value.institutionalBlock)
+  if (institutionalBlock?.blocked && (value.enabled || !reasons?.includes('BLOQUEO_INSTITUCIONAL')))
+    throw new ApiError('Bloqueo institucional incompatible con la habilitación.', 0)
   let suspension = readSuspension(value.suspension)
   if ((suspension?.type === 'NINGUNA' && reasons?.includes('SANCION_ACTIVA')) ||
       (suspension && suspension.type !== 'NINGUNA' && value.enabled)) suspension = null
-  return { userId: owner, enabled: value.enabled, reasons, suspension }
+  return { userId: owner, enabled: value.enabled, reasons, suspension, ...(institutionalBlock ? { institutionalBlock } : {}) }
 }

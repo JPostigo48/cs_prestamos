@@ -128,6 +128,11 @@ test('trust: reglas oficiales requieren contexto; suspensiones manuales legítim
   assert.equal(contracts.manualSuspensionRule(official('DAMAGE')), false)
   assert.equal(contracts.manualSuspensionRule(rule({ penaltyPercentage: 0, suspensionType: 'INDEFINIDA', suspensionDays: null, description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'LOSS', trustEffect: 'SET_ZERO' }) })), false)
 })
+test('trust: selector conserva todas las reglas manuales versionadas compatibles del servidor', async () => {
+  const second = rule({ id: 'version-two', ruleId: '22222222-2222-4222-8222-222222222222', suspensionType: 'INDEFINIDA', suspensionDays: null, penaltyPercentage: 12 })
+  globalThis.fetch = async () => Response.json([rule(), second, rule({ description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'LATENESS' }) })])
+  assert.deepEqual(await api.listSuspensionRules(), [rule(), second])
+})
 test('trust: lectura de proyección escalada conserva regla inicial y acepta periodo efectivo ampliado', async () => {
   const detail = sanction({ startsAt: '2026-01-01T00:00:00Z', endsAt: '2026-02-01T00:00:00Z', resultingTrust: 0 })
   assert.equal(contracts.validSanctionDetail(detail), true)
@@ -245,6 +250,35 @@ test('trust: formulario administrativo selecciona regla real y omite fechas y po
     assert.match(body.requestId, /^[0-9a-f-]{36}$/i)
     assert.deepEqual({ ...body, requestId: undefined }, { reason: 'Motivo acreditado', ruleId, requestId: undefined })
     assert.match(text(app.root), /Suspensión confirmada/)
+  } finally { app.unmount() }
+})
+test('bloqueo: formulario aplica y levanta con consulta real, sin crear sanciones ni cambiar cuenta', async () => {
+  const actor = { accountId: 'admin', userId: 'admin' }
+  let blocked = false
+  const writes = []
+  const block = () => ({ blocked, reason: blocked ? 'MATRICULA' : null, justification: blocked ? 'Sin matrícula' : 'Acreditado', actor, startedAt: blocked ? '2026-11-01T00:00:00.000Z' : null, changedAt: '2026-11-01T00:00:00.000Z' })
+  globalThis.fetch = async (url, options) => {
+    if (url.endsWith('/loan-eligibility')) return Response.json({ userId, enabled: !blocked, eligible: !blocked, reasons: blocked ? ['BLOQUEO_INSTITUCIONAL'] : [], suspension: { type: 'NINGUNA', endsAt: null, sanctions: [] }, institutionalBlock: block() })
+    if (url.endsWith('/institutional-block')) {
+      writes.push(JSON.parse(options.body)); blocked = writes.at(-1).blocked
+      return Response.json(block())
+    }
+    return Response.json([])
+  }
+  const app = mount(Actions, { user })
+  try {
+    await flush(); await event(find(app.root, 'button', 'Bloquear'), 'click'); await flush()
+    const form = findAll(app.root, n => n.tag === 'form').find(n => text(n).includes('Bloqueo institucional'))
+    assert.match(text(form), /Sin bloqueo institucional/)
+    await model(find(form, 'select'), 'MATRICULA')
+    await model(find(form, 'textarea'), 'Sin matrícula')
+    await event(form, 'submit'); await flush()
+    assert.deepEqual(writes[0], { blocked: true, reason: 'MATRICULA', justification: 'Sin matrícula' })
+    assert.match(text(form), /Bloqueado/)
+    await model(find(form, 'textarea'), 'Acreditado')
+    await event(form, 'submit'); await flush()
+    assert.deepEqual(writes[1], { blocked: false, justification: 'Acreditado' })
+    assert.match(text(form), /Sin bloqueo institucional/)
   } finally { app.unmount() }
 })
 test('trust: OPERADOR consulta apelaciones pero no obtiene controles de resolución o suspensión', async () => {

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -24,6 +25,8 @@ import {
 } from '../../../domain/repositories/user.repository.js';
 import { projectEligibilitySuspension } from '../../../domain/eligibility-suspension.js';
 import { SuspensionType } from '../../../../rules/domain/entities/usage-rule.js';
+import { readInstitutionalBlock, writeInstitutionalBlock } from './institutional-block.js';
+import { BLOCK_REASONS, type BlockReason } from '../../../domain/institutional-block.js';
 
 type QueryRuntime = Pick<
   ReturnType<PrismaService['client']['runtime']>,
@@ -334,6 +337,23 @@ export class PrismaUserRepository extends UserRepository {
     );
   }
 
+  async setInstitutionalBlock(userId: string, blocked: boolean, reason: BlockReason | null, justification: string, actor: AuditActor) {
+    if (typeof blocked !== 'boolean' || typeof justification !== 'string' || !justification.trim() || justification.trim().length > 2000 ||
+        (blocked ? !BLOCK_REASONS.some(item => item === reason) : reason !== null))
+      throw new BadRequestException('Motivo institucional y justificación válidos obligatorios.');
+    justification = justification.trim();
+    return this.prisma.client.transaction(async tx => {
+      await lockLoanAdministration(this.prisma, tx, 'shared');
+      // El mismo lock de fila que reservas/recogida serializa la transición y la entrega.
+      const users = await tx.query(this.prisma.sql.public.usuarios.update({ id: userId })
+        .where((r, f) => f.eq(r.id, userId)).returning('id').build());
+      if (!users[0]) throw new NotFoundException('Usuario no encontrado.');
+      const previous = await readInstitutionalBlock(this.prisma, tx, userId);
+      if (previous.blocked === blocked) throw new ConflictException('El bloqueo institucional ya está en ese estado.');
+      return writeInstitutionalBlock(this.prisma, tx, userId, previous, blocked, reason, justification, actor);
+    });
+  }
+
   async list(filters: {
     userType?: string;
     hasCurrentAffiliation?: boolean;
@@ -381,6 +401,7 @@ export class PrismaUserRepository extends UserRepository {
   async getLoanEligibility(userId: string): Promise<LoanEligibility> {
     const user = await this.findById(userId);
     if (!user) throw new NotFoundException('Usuario no encontrado.');
+    const institutionalBlock = await readInstitutionalBlock(this.prisma, this.runtime(), userId);
     const now = new Date();
     // Sólo candidatas pendientes; reutilizar estas filas para activeSanctions y la proyección.
     const rows = await this.runtime().query(
@@ -454,6 +475,7 @@ export class PrismaUserRepository extends UserRepository {
     const active = activeSanctions.length > 0;
     const reasons = [
       ...(user.hasCurrentAffiliation ? [] : ['VINCULACION_NO_VIGENTE']),
+      ...(institutionalBlock.blocked ? ['BLOQUEO_INSTITUCIONAL'] : []),
       ...(active ? ['SANCION_ACTIVA'] : []),
       ...(deriveTrustLevel(user.trustPercentage) === 'CRITICO'
         ? ['CONFIANZA_INSUFICIENTE']
@@ -461,6 +483,7 @@ export class PrismaUserRepository extends UserRepository {
     ];
     return {
       userId,
+      institutionalBlock,
       enabled: reasons.length === 0,
       eligible: reasons.length === 0,
       reasons,
