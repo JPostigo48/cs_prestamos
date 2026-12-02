@@ -1,0 +1,20 @@
+skinparam backgroundColor transparent
+skinparam defaultFontName Arial
+skinparam defaultFontSize 15
+skinparam ArrowFontSize 14
+skinparam ArrowFontColor #173953
+skinparam ArrowColor #536D82
+skinparam classAttributeIconSize 0
+skinparam ClassBorderColor #597280
+skinparam ClassBackgroundColor #F0F5F8
+skinparam ClassFontColor #15364A
+skinparam ClassAttributeFontColor #263F4F
+skinparam ClassStereotypeFontSize 11
+skinparam ClassStereotypeFontColor #355869
+skinparam shadowing false
+skinparam padding 5
+skinparam roundcorner 7
+skinparam nodesep 32
+skinparam ranksep 60
+hide circle
+hide empty members

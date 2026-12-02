@@ -1,0 +1,233 @@
+@startuml modelo-dominio-global
+' Un grafo de clases. Los límites agrupan nodos; las asociaciones cruzan los paquetes.
+title CS Préstamos  ·  Modelo global de dominio\n<size:14>v0.2.7    |    Usuarios, unidades físicas, circulación y política institucional</size>
+top to bottom direction
+skinparam linetype ortho
+hide circle
+hide empty methods
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam defaultFontName Arial
+skinparam defaultFontSize 14
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+skinparam classBorderColor #5B7182
+skinparam packageBorderColor #8B9CA9
+skinparam ArrowColor #607486
+skinparam ArrowFontColor #243A4B
+skinparam ArrowFontSize 13
+skinparam ArrowFontStyle bold
+skinparam NoteBackgroundColor #FFFBEA
+skinparam NoteBorderColor #B6A471
+skinparam nodesep 26
+skinparam ranksep 44
+skinparam padding 3
+
+package "Usuarios  ·  users" <<bounded context>> as Users #EEF4FB {
+  package "Registro" <<agregado>> as ARegistro #FAFCFF {
+    class "Solicitud de registro" as Solicitud <<raíz>> {
+      nombre · tipoUsuario : TipoUsuario
+      fechaSolicitud · EstadoSolicitud
+    }
+    class "Evidencia de vinculación" as Vinculacion <<valor>> {
+      información : texto
+    }
+  }
+  class Usuario <<raíz>> {
+    nombre · tipoUsuario : TipoUsuario
+    vinculaciónVigente : booleano
+    confianza : porcentaje [0..100]
+    /nivel : NivelConfianza
+  }
+  class "Auditoría de usuario" as Auditoria <<entidad>> {
+    acción · motivo · fecha
+  }
+}
+
+package "Autenticación  ·  auth" <<bounded context>> as Auth #F4EFF8 {
+  class "Cuenta de acceso" as Cuenta <<raíz>> {
+    email · rol : RolAcceso
+    habilitada : booleano
+  }
+}
+
+package "Inventario  ·  inventory" <<bounded context>> as Inventory #EDF6F0 {
+  class "Categoría" as Categoria <<raíz>> {
+    nombre · plazo por defecto
+  }
+  package "Catálogo" <<agregado>> as ARecurso #F9FCFA {
+    class Recurso <<raíz>> {
+      nombre · duración individual [0..1]
+      /disponible : booleano
+    }
+    class "Accesorio de recurso" as Accesorio <<entidad>> {
+      nombre normalizado · activo
+    }
+  }
+  package "Unidad física" <<agregado>> as AEjemplar #F9FCFA {
+    class Ejemplar <<raíz>> {
+      código de inventario
+      estado : EstadoEjemplar
+      condición : CondicionFisica [0..1]
+      habilitado : booleano
+    }
+    class "Observación de ejemplar" as Observacion <<entidad>> {
+      fecha · descripción
+    }
+  }
+  class "Instantánea de configuración" as Snapshot <<valor>> {
+    plazo efectivo · accesorios capturados
+    horario y publicación, si constan
+  }
+}
+
+package "Sistema  ·  system" <<bounded context>> as System #EFF4F6 {
+  class "Configuración de reservas" as Config <<raíz única>> {
+    versión · espera en minutos
+    horario semanal
+  }
+}
+
+package "Circulación  ·  loans" <<bounded context>> as Loans #FFF6E4 {
+  class Reserva <<raíz>> {
+    fecha solicitada · límite de recogida
+    duración en horas · EstadoReserva
+  }
+  package "Préstamo" <<agregado>> as APrestamo #FFFCF5 {
+    class "Préstamo" as Prestamo <<raíz>> {
+      inicio efectivo · fecha límite
+      estado : EstadoPrestamo
+      /en mora : booleano
+    }
+    class "Devolución" as Devolucion <<entidad>> {
+      fecha · observación
+    }
+    class "Inspección de devolución" as Inspeccion <<entidad>> {
+      instante de revisión
+    }
+    class "Componente inspeccionado" as Parte <<valor>> {
+      accesorio capturado · recibido
+    }
+    class "Cierre de préstamo" as Cierre <<entidad>> {
+      clave de solicitud · fecha efectiva
+      resultado · recompensa [0..1]
+    }
+    class "Evidencia de préstamo" as Evidencia <<entidad>> {
+      tipo : TipoEvidenciaPrestamo
+      fecha de carga · huella
+    }
+  }
+note top of Reserva
+  **Operaciones simultáneas**
+  Estudiante: una reserva CONFIRMADA o un préstamo ACTIVO en total.
+  Docentes y administrativos: varias operaciones en unidades distintas.
+  Cada ejemplar admite solo una ocupación abierta; el historial es 0..*.
+end note
+note top of Prestamo
+  **Recogida**
+  El préstamo nuevo nace de una reserva confirmada del mismo titular y ejemplar.
+  La FK histórica reservaId es opcional y única; no habilita una entrega directa.
+end note
+}
+
+package "Reglas, términos y consecuencias  ·  rules" <<bounded context>> as Rules #EEF6F5 {
+  package "Regla de uso" <<agregado>> as ARegla #FAFCFB {
+    class "Regla de uso" as Regla <<raíz>> {
+      versión vigente
+    }
+    class "Versión de regla" as Version <<entidad>> {
+      número · título · EstadoRegla
+      penalización · TipoSuspension
+    }
+  }
+  class "Versión de términos" as Terminos <<raíz>> {
+    número · título · contenido
+  }
+  class "Aceptación de términos" as Aceptacion <<entidad asociativa>> {
+    fecha · única por usuario y versión
+  }
+  package "Incumplimiento" <<agregado>> as AIncidente #FAFCFB {
+    class Incumplimiento <<raíz>> {
+      fecha · penalización aplicada
+      origen del episodio [0..1]
+    }
+    class "Ajuste de incumplimiento" as Ajuste <<entidad>> {
+      gravedad · efecto · fecha efectiva
+      saldo anterior y posterior
+    }
+  }
+  class "Sanción" as Sancion <<raíz>> {
+    inicio · fin [0..1] · EstadoSancion
+    confianza anterior y posterior
+  }
+  class "Apelación" as Apelacion <<raíz>> {
+    motivo · fecha · EstadoApelacion
+    resolución [0..1]
+  }
+}
+
+' Eje de lectura: cada reserva y cada préstamo ligan al titular con la unidad.
+Usuario "1" -[#0D6475,bold]- "0..*" Reserva
+Usuario "1" -[#0D6475,bold]- "0..*" Prestamo
+Ejemplar "1" -[#0D6475,bold]up- "0..*" Reserva
+Ejemplar "1" -[#0D6475,bold]up- "0..*" Prestamo
+Reserva "1" -[#0D6475,bold]right- "0..1" Prestamo : recogida
+
+Solicitud "0..*" -- "0..1" Usuario : aprobado
+Solicitud "1" *-- "0..*" Vinculacion
+Solicitud "0..1" -- "0..*" Auditoria
+Usuario "0..1" -- "0..*" Auditoria
+Usuario "1" -- "0..1" Cuenta
+
+Categoria "1" -- "0..*" Recurso
+Recurso "1" *-- "0..*" Accesorio
+Recurso "1" -- "0..*" Ejemplar
+Ejemplar "1" *-- "0..*" Observacion
+Config ..> Snapshot : se copia por valor
+Reserva "0..1" *-- "0..1" Snapshot
+Prestamo "0..1" *-- "0..1" Snapshot
+Inspeccion "0..1" *-- "0..1" Snapshot
+
+Prestamo "1" -- "0..1" Devolucion
+Prestamo "1" -- "0..1" Inspeccion
+Prestamo "1" -- "0..1" Cierre
+Prestamo "1" -- "0..*" Evidencia
+Inspeccion "1" *-- "0..*" Parte
+Usuario "1" -- "0..*" Inspeccion : inspecciona
+Cuenta "1" -- "0..*" Evidencia : carga
+
+Regla "1" *-- "1..*" Version : historial
+Regla "0..1" -- "1" Version : vigente
+Version "0..*" .. "0..*" Terminos : manifiesto, sin FK
+Terminos "1" -- "0..*" Aceptacion
+Usuario "1" -- "0..*" Aceptacion
+Solicitud "0..*" -- "0..1" Terminos
+
+Usuario "1" -- "0..*" Incumplimiento
+Reserva "0..1" -- "0..1" Incumplimiento
+Prestamo "0..1" -- "0..*" Incumplimiento
+Categoria "0..1" -- "0..*" Incumplimiento
+Terminos "0..1" -- "0..*" Incumplimiento
+Regla "1" -- "0..*" Incumplimiento
+Version "1" -- "0..*" Incumplimiento
+Incumplimiento "1" *-- "0..*" Ajuste
+Version "1" -- "0..*" Ajuste
+
+Usuario "1" -- "0..*" Sancion
+Usuario "1" -- "0..*" Apelacion
+Incumplimiento "0..1" -right- "0..1" Sancion
+Incumplimiento "1" -- "0..1" Apelacion
+Sancion "0..1" -right- "0..1" Apelacion
+Regla "0..1" -- "0..*" Sancion
+Version "0..1" -- "0..*" Sancion
+Cuenta "0..1" -- "0..*" Apelacion : resuelve
+
+
+
+legend bottom
+  <b>Lectura:</b> las líneas en azul petróleo relacionan titular, operación y ejemplar. No hay FK Usuario–Ejemplar.
+  1 = uno  ·  0..1 = opcional  ·  0..* = cero o más  ·  1..* = uno o más  ·  ◆ = composición  ·  / = derivado.
+  Las raíces sin paquete interior representan agregados de una sola clase. Cada instantánea tiene un único propietario.
+endlegend
+@enduml

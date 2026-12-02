@@ -1,0 +1,592 @@
+@startuml bd-CategoriaRecurso
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "categorias_recurso" as T #E1F2E9 {
+  {field} id : uuid  [PK]
+  {field} nombre : varchar(120)  [UQ]
+  {field} descripcion : text ?
+  {field} activo : bool
+  {field} tiempoMaximoPrestamoDias : int4
+  {field} tiempoMaximoPrestamoHoras : int4 ?
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+@enduml
+
+@startuml bd-Recurso
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "recursos" as T #E1F2E9 {
+  {field} id : uuid  [PK]
+  {field} categoriaId : uuid  [FK]
+  {field} nombre : varchar(180)
+  {field} descripcion : text ?
+  {field} activo : bool
+  {field} duracionPrestamoHoras : int4 ?
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+  --
+  {field} UQ (categoriaId, nombre)
+}
+entity "categorias_recurso" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : categoriaId → id
+@enduml
+
+@startuml bd-Ejemplar
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "ejemplares" as T #E1F2E9 {
+  {field} id : uuid  [PK]
+  {field} recursoId : uuid  [FK]
+  {field} codigoInventario : varchar(80)  [UQ]
+  {field} estado : text
+  {field} condicionFisica : text ?
+  {field} habilitado : bool
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+entity "recursos" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : recursoId → id
+@enduml
+
+@startuml bd-AccesorioRecurso
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "accesorios_recurso" as T #E1F2E9 {
+  {field} id : uuid  [PK]
+  {field} recursoId : uuid  [FK]
+  {field} nombre : varchar(120)
+  {field} nombreNormalizado : varchar(120)
+  {field} activo : bool
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+  --
+  {field} UQ (recursoId, nombreNormalizado)
+}
+entity "recursos" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : recursoId → id
+@enduml
+
+@startuml bd-ObservacionEjemplar
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "observaciones_ejemplar" as T #E1F2E9 {
+  {field} id : uuid  [PK]
+  {field} ejemplarId : uuid  [FK]
+  {field} fecha : timestamptz(3)
+  {field} descripcion : text
+  {field} createdAt : timestamptz(3)
+}
+entity "ejemplares" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : ejemplarId → id
+@enduml
+
+@startuml bd-ConfiguracionReservas
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "configuracion_reservas" as T #E1F2E9 {
+  {field} id : int4  [PK]
+  {field} pickupWaitMinutes : int4
+  {field} weeklySchedule : jsonb ?
+  {field} version : int4
+  {field} updatedAt : timestamptz
+}
+@enduml
+
+@startuml bd-SolicitudRegistro
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "solicitudes_registro" as T #E4EEF9 {
+  {field} id : uuid  [PK]
+  {field} nombre : varchar(180)
+  {field} tipoUsuario : text
+  {field} identificadorInstitucional : varchar(80) ?
+  {field} telefono : varchar(20) ?
+  {field} fechaSolicitud : timestamptz(3)
+  {field} estado : text
+  {field} motivoRechazo : text ?
+  {field} usuarioAprobadoId : uuid ?  [FK]
+  {field} email : varchar(254) ?
+  {field} passwordHash : varchar(255) ?
+  {field} versionTerminosId : uuid ?  [FK]
+  {field} fechaAceptacionTerminos : timestamptz(3) ?
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+  --
+  {field} UQ (email)
+  {field}   si estado = 'PENDIENTE'
+  {field}   y email IS NOT NULL
+  {field} UQ (identificadorInstitucional)
+  {field}   si estado = 'PENDIENTE'
+  {field}   y identificadorInstitucional IS NOT NULL
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T }o--o| F0
+F0 : usuarioAprobadoId → id
+entity "versiones_terminos" as F1 <<referencia>> #F6F8FA
+T }o--o| F1
+F1 : versionTerminosId → id
+@enduml
+
+@startuml bd-EvidenciaVinculacion
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "evidencias_vinculacion" as T #E4EEF9 {
+  {field} id : uuid  [PK]
+  {field} solicitudRegistroId : uuid  [FK]
+  {field} informacion : text
+  {field} createdAt : timestamptz(3)
+}
+entity "solicitudes_registro" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : solicitudRegistroId → id
+@enduml
+
+@startuml bd-Usuario
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "usuarios" as T #E4EEF9 {
+  {field} id : uuid  [PK]
+  {field} nombre : varchar(180)
+  {field} tipoUsuario : text
+  {field} identificadorInstitucional : varchar(80) ?  [UQ]
+  {field} telefono : varchar(20) ?
+  {field} vinculacionVigente : bool
+  {field} confianza : numeric(5,2)
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+@enduml
+
+@startuml bd-CuentaAcceso
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "cuentas_acceso" as T #E4EEF9 {
+  {field} id : uuid  [PK]
+  {field} usuarioId : uuid  [FK, UQ]
+  {field} email : varchar(254)  [UQ]
+  {field} passwordHash : varchar(255)
+  {field} rol : text
+  {field} habilitada : bool
+  {field} ultimoAcceso : timestamptz(3) ?
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T |o--|| F0
+F0 : usuarioId → id
+@enduml
+
+@startuml bd-AuditoriaUsuario
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "auditorias_usuario" as T #E4EEF9 {
+  {field} id : uuid  [PK]
+  {field} usuarioId : uuid ?  [FK]
+  {field} solicitudRegistroId : uuid ?  [FK]
+  {field} accion : varchar(80)
+  {field} motivo : text ?
+  {field} datosAnteriores : text ?
+  {field} datosNuevos : text ?
+  {field} fecha : timestamptz(3)
+  {field} createdAt : timestamptz(3)
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T }o--o| F0
+F0 : usuarioId → id
+entity "solicitudes_registro" as F1 <<referencia>> #F6F8FA
+T }o--o| F1
+F1 : solicitudRegistroId → id
+@enduml
+
+@startuml bd-Reserva
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "reservas" as T #FFF0D5 {
+  {field} id : uuid  [PK]
+  {field} configurationSnapshot : jsonb ?
+  {field} usuarioId : uuid  [FK]
+  {field} ejemplarId : uuid  [FK]
+  {field} fechaSolicitada : timestamptz(3)
+  {field} fechaLimiteRecogida : timestamptz(3)
+  {field} duracionPrestamoHoras : int4
+  {field} fechaRecogida : timestamptz(3) ?
+  {field} fechaCancelacion : timestamptz(3) ?
+  {field} estado : text
+  {field} motivoCancelacion : text ?
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : usuarioId → id
+entity "ejemplares" as F1 <<referencia>> #F6F8FA
+T }o--|| F1
+F1 : ejemplarId → id
+@enduml
+
+@startuml bd-Prestamo
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "prestamos" as T #FFF0D5 {
+  {field} id : uuid  [PK]
+  {field} configurationSnapshot : jsonb ?
+  {field} usuarioId : uuid  [FK]
+  {field} ejemplarId : uuid  [FK]
+  {field} reservaId : uuid ?  [FK, UQ]
+  {field} fechaInicio : timestamptz(3)
+  {field} fechaFin : timestamptz(3)
+  {field} estado : text
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : usuarioId → id
+entity "ejemplares" as F1 <<referencia>> #F6F8FA
+T }o--|| F1
+F1 : ejemplarId → id
+entity "reservas" as F2 <<referencia>> #F6F8FA
+T |o--o| F2
+F2 : reservaId → id
+@enduml
+
+@startuml bd-Devolucion
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "devoluciones" as T #FFF0D5 {
+  {field} id : uuid  [PK]
+  {field} prestamoId : uuid  [FK, UQ]
+  {field} fecha : timestamptz(3)
+  {field} observacion : text ?
+  {field} createdAt : timestamptz(3)
+}
+entity "prestamos" as F0 <<referencia>> #F6F8FA
+T |o--|| F0
+F0 : prestamoId → id
+@enduml
+
+@startuml bd-InspeccionDevolucion
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "inspecciones_devolucion" as T #FFF0D5 {
+  {field} id : uuid  [PK]
+  {field} prestamoId : uuid  [FK, UQ]
+  {field} actorId : uuid  [FK]
+  {field} checkedAt : timestamptz(3)
+  {field} configurationSnapshot : jsonb ?
+  {field} parts : jsonb
+  {field} createdAt : timestamptz(3)
+}
+entity "prestamos" as F0 <<referencia>> #F6F8FA
+T |o--|| F0
+F0 : prestamoId → id
+entity "usuarios" as F1 <<referencia>> #F6F8FA
+T }o--|| F1
+F1 : actorId → id
+@enduml
+
+@startuml bd-CierrePrestamo
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "cierres_prestamo" as T #FFF0D5 {
+  {field} id : uuid  [PK]
+  {field} prestamoId : uuid  [FK, UQ]
+  {field} requestId : varchar(120)  [UQ]
+  {field} requestHash : varchar(64)
+  {field} actor : jsonb
+  {field} contexto : jsonb
+  {field} inspeccion : jsonb ?
+  {field} resultado : jsonb
+  {field} recompensa : jsonb ?
+  {field} fechaEfectiva : timestamptz(3)
+  {field} createdAt : timestamptz(3)
+}
+entity "prestamos" as F0 <<referencia>> #F6F8FA
+T |o--|| F0
+F0 : prestamoId → id
+@enduml
+
+@startuml bd-EvidenciaPrestamo
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "evidencias_prestamo" as T #FFF0D5 {
+  {field} id : uuid  [PK]
+  {field} prestamoId : uuid  [FK]
+  {field} tipo : text
+  {field} ruta : varchar(500)
+  {field} nombreOriginal : varchar(255)
+  {field} mimeType : varchar(100)
+  {field} tamanoBytes : int4
+  {field} hash : varchar(64)
+  {field} descripcion : text ?
+  {field} cargadoPorCuentaId : uuid  [FK]
+  {field} createdAt : timestamptz(3)
+}
+entity "prestamos" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : prestamoId → id
+entity "cuentas_acceso" as F1 <<referencia>> #F6F8FA
+T }o--|| F1
+F1 : cargadoPorCuentaId → id
+@enduml
+
+@startuml bd-ReglaUso
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "reglas_uso" as T #E2F2F1 {
+  {field} id : uuid  [PK]
+  {field} versionVigenteId : uuid ?  [FK, UQ]
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+entity "versiones_regla" as F0 <<referencia>> #F6F8FA
+T |o--o| F0
+F0 : versionVigenteId → id
+@enduml
+
+@startuml bd-VersionRegla
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "versiones_regla" as T #E2F2F1 {
+  {field} id : uuid  [PK]
+  {field} reglaId : uuid  [FK]
+  {field} numero : int4
+  {field} titulo : varchar(180)
+  {field} descripcion : text
+  {field} penalizacionPorcentual : numeric(5,2)
+  {field} consecuencia : text
+  {field} tipoSuspension : text ?
+  {field} diasSuspension : int4 ?
+  {field} estado : text
+  {field} createdAt : timestamptz(3)
+  --
+  {field} UQ (reglaId, numero)
+}
+entity "reglas_uso" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : reglaId → id
+@enduml
+
+@startuml bd-VersionTerminos
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "versiones_terminos" as T #E2F2F1 {
+  {field} id : uuid  [PK]
+  {field} numero : int4  [UQ]
+  {field} titulo : varchar(180) ?
+  {field} contenido : text ?
+  {field} createdAt : timestamptz(3)
+}
+@enduml
+
+@startuml bd-AceptacionTerminos
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "aceptaciones_terminos" as T #E2F2F1 {
+  {field} id : uuid  [PK]
+  {field} usuarioId : uuid  [FK]
+  {field} versionTerminosId : uuid  [FK]
+  {field} fecha : timestamptz(3)
+  {field} createdAt : timestamptz(3)
+  --
+  {field} UQ (usuarioId, versionTerminosId)
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : usuarioId → id
+entity "versiones_terminos" as F1 <<referencia>> #F6F8FA
+T }o--|| F1
+F1 : versionTerminosId → id
+@enduml
+
+@startuml bd-Incumplimiento
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "incumplimientos" as T #F9E8E4 {
+  {field} id : uuid  [PK]
+  {field} reservaId : uuid ?  [FK, UQ]
+  {field} prestamoId : uuid ?  [FK]
+  {field} categoriaId : uuid ?  [FK]
+  {field} termsVersionId : uuid ?  [FK]
+  {field} origen : text ?
+  {field} usuarioId : uuid  [FK]
+  {field} reglaId : uuid  [FK]
+  {field} versionReglaId : uuid  [FK]
+  {field} fecha : timestamptz(3)
+  {field} penalizacionAplicada : numeric(5,2)
+  {field} createdAt : timestamptz(3)
+  --
+  {field} UQ (prestamoId, origen)
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : usuarioId → id
+entity "reglas_uso" as F1 <<referencia>> #F6F8FA
+T }o--|| F1
+F1 : reglaId → id
+entity "versiones_regla" as F2 <<referencia>> #F6F8FA
+T }o--|| F2
+F2 : versionReglaId → id
+entity "reservas" as F3 <<referencia>> #F6F8FA
+T |o--o| F3
+F3 : reservaId → id
+entity "prestamos" as F4 <<referencia>> #F6F8FA
+T }o--o| F4
+F4 : prestamoId → id
+entity "categorias_recurso" as F5 <<referencia>> #F6F8FA
+T }o--o| F5
+F5 : categoriaId → id
+entity "versiones_terminos" as F6 <<referencia>> #F6F8FA
+T }o--o| F6
+F6 : termsVersionId → id
+@enduml
+
+@startuml bd-AjusteIncumplimiento
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "ajustes_incumplimiento" as T #F9E8E4 {
+  {field} id : uuid  [PK]
+  {field} incumplimientoId : uuid  [FK]
+  {field} versionReglaId : uuid  [FK]
+  {field} severidad : varchar(40)
+  {field} efecto : varchar(20)
+  {field} nominalObjetivo : numeric(5,2) ?
+  {field} incrementoNominal : numeric(5,2) ?
+  {field} descuentoEfectivo : numeric(5,2)
+  {field} saldoAnterior : numeric(5,2)
+  {field} saldoPosterior : numeric(5,2)
+  {field} duracionTotalDias : int4 ?
+  {field} incrementoDias : int4 ?
+  {field} fechaEfectiva : timestamptz(3)
+  {field} actor : jsonb
+  {field} contexto : jsonb
+  {field} calendarioAnterior : jsonb
+  {field} calendarioPosterior : jsonb
+  {field} createdAt : timestamptz(3)
+  --
+  {field} UQ (incumplimientoId, severidad, versionReglaId)
+}
+entity "incumplimientos" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : incumplimientoId → id
+entity "versiones_regla" as F1 <<referencia>> #F6F8FA
+T }o--|| F1
+F1 : versionReglaId → id
+@enduml
+
+@startuml bd-Sancion
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "sanciones" as T #F9E8E4 {
+  {field} id : uuid  [PK]
+  {field} usuarioId : uuid  [FK]
+  {field} incumplimientoId : uuid ?  [FK, UQ]
+  {field} reglaId : uuid ?  [FK]
+  {field} versionReglaId : uuid ?  [FK]
+  {field} estado : text
+  {field} fechaInicio : timestamptz(3)
+  {field} fechaFin : timestamptz(3) ?
+  {field} confianzaAnterior : numeric(5,2)
+  {field} confianzaPosterior : numeric(5,2)
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+entity "usuarios" as F0 <<referencia>> #F6F8FA
+T }o--|| F0
+F0 : usuarioId → id
+entity "incumplimientos" as F1 <<referencia>> #F6F8FA
+T |o--o| F1
+F1 : incumplimientoId → id
+entity "reglas_uso" as F2 <<referencia>> #F6F8FA
+T }o--o| F2
+F2 : reglaId → id
+entity "versiones_regla" as F3 <<referencia>> #F6F8FA
+T }o--o| F3
+F3 : versionReglaId → id
+@enduml
+
+@startuml bd-Apelacion
+!include estilo-modelos.iuml
+left to right direction
+skinparam nodesep 14
+skinparam ranksep 78
+entity "apelaciones" as T #F9E8E4 {
+  {field} id : uuid  [PK]
+  {field} incumplimientoId : uuid  [FK, UQ]
+  {field} sancionId : uuid ?  [FK, UQ]
+  {field} usuarioId : uuid  [FK]
+  {field} motivo : text
+  {field} fecha : timestamptz(3)
+  {field} estado : text
+  {field} resolucion : text ?
+  {field} fechaResolucion : timestamptz(3) ?
+  {field} resueltaPorCuentaId : uuid ?  [FK]
+  {field} createdAt : timestamptz(3)
+  {field} updatedAt : timestamptz
+}
+entity "incumplimientos" as F0 <<referencia>> #F6F8FA
+T |o--|| F0
+F0 : incumplimientoId → id
+entity "sanciones" as F1 <<referencia>> #F6F8FA
+T |o--o| F1
+F1 : sancionId → id
+entity "usuarios" as F2 <<referencia>> #F6F8FA
+T }o--|| F2
+F2 : usuarioId → id
+entity "cuentas_acceso" as F3 <<referencia>> #F6F8FA
+T }o--o| F3
+F3 : resueltaPorCuentaId → id
+@enduml

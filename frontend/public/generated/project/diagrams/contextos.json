@@ -1,0 +1,58 @@
+{
+  "modelo-dominio": [
+    {
+      "file": "dom-circulacion",
+      "title": "Circulación"
+    },
+    {
+      "file": "dom-cierre",
+      "title": "Devolución, inspección y cierre"
+    },
+    {
+      "file": "dom-inventario",
+      "title": "Catálogo y unidades físicas"
+    },
+    {
+      "file": "dom-instantaneas",
+      "title": "Configuración histórica"
+    },
+    {
+      "file": "dom-identidad",
+      "title": "Identidad y acceso"
+    },
+    {
+      "file": "dom-publicaciones",
+      "title": "Política publicada y aceptación"
+    },
+    {
+      "file": "dom-episodios",
+      "title": "Origen y ajuste de una falta"
+    },
+    {
+      "file": "dom-revision",
+      "title": "Sanción y apelación"
+    }
+  ],
+  "modelo-base-datos": [
+    {
+      "file": "bd-inventario",
+      "title": "Inventario y configuración"
+    },
+    {
+      "file": "bd-identidad",
+      "title": "Identidad y acceso"
+    },
+    {
+      "file": "bd-circulacion",
+      "title": "Reservas y préstamos"
+    },
+    {
+      "file": "bd-politica",
+      "title": "Reglas y términos"
+    },
+    {
+      "file": "bd-incumplimientos",
+      "title": "Incumplimientos y revisión"
+    }
+  ]
+}

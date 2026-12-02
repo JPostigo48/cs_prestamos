@@ -1,7 +1,13 @@
 {
   "diagrams": [
     {
-      "title": "Modelo de dominio",
+      "title": "Modelo de dominio global",
+      "source": "docs/architecture/uml/modelo-dominio-global.puml",
+      "image": "/generated/project/diagrams/modelo-dominio-global.svg",
+      "type": "Dominio"
+    },
+    {
+      "title": "Modelo de dominio · detalle por contextos",
       "source": "docs/architecture/uml/modelo-dominio.puml",
       "image": "/generated/project/diagrams/modelo-dominio.svg",
       "type": "Dominio"

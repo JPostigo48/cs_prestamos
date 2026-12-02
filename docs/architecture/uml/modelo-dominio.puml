@@ -1,607 +1,223 @@
-@startuml ModeloDominio
+' CS Préstamos · v0.2.7. Láminas del mismo modelo; un nombre repetido identifica
+' la misma clase. El atlas completo y sus recortes se generan con project-models.mjs.
+@startuml dom-circulacion
+!include estilo-modelos.iuml
+skinparam nodesep 125
+class "Usuario" as U <<users · raíz>> #E4EEF9
+class "Ejemplar" as E <<inventory · raíz>> #E1F2E9
+class "Reserva" as R <<loans · raíz>> #FFF0D5 {
+  fecha solicitada · límite de recogida
+  duración acordada · EstadoReserva
+}
+class "Préstamo" as P <<loans · raíz>> #FFF0D5 {
+  inicio efectivo · fecha límite
+  EstadoPrestamo · /en mora
+}
+U "1" -- "0..*" R
+U "1" -- "0..*" P
+R "0..*" -- "1" E
+P "0..*" -- "1" E
+R "1" -right- "0..1" P
+caption
+EstadoReserva · CONFIRMADA / RECOGIDA / CANCELADA / VENCIDA
+EstadoPrestamo · ACTIVO / FINALIZADO / CERRADO_POR_INCIDENCIA
+Al recoger se crea un préstamo ACTIVO. La FK es opcional solo en el modelo físico.
+PLANIFICADO sigue en el contrato; no se crea en la recogida.
+Un cupo abierto por estudiante y por ejemplar; el personal puede usar distintas unidades.
+endcaption
+@enduml
 
-title Modelo de dominio propuesto — préstamos universitarios
-
+@startuml dom-inventario
+!include estilo-modelos.iuml
 left to right direction
-
-
-' =========================================================
-' CONFIGURACIÓN VISUAL
-' =========================================================
-
-skinparam backgroundColor #FFFFFF
-skinparam shadowing false
-skinparam packageStyle rectangle
-
-skinparam classAttributeIconSize 0
-skinparam defaultFontName SansSerif
-skinparam defaultFontSize 11
-skinparam classFontSize 11
-skinparam packageFontSize 12
-skinparam noteFontSize 10
-skinparam legendFontSize 10
-skinparam ArrowFontSize 10
-
-skinparam linetype ortho
-
-' Separación vertical y horizontal entre elementos.
-skinparam nodesep 55
-skinparam ranksep 85
-
-skinparam ArrowColor #475569
-skinparam ClassBorderColor #475569
-skinparam PackageBorderColor #64748B
-
-skinparam NoteBorderColor #94A3B8
-skinparam NoteBackgroundColor #F8FAFC
-
-hide circle
-hide empty methods
-
-
-' =========================================================
-' BOUNDED CONTEXT: INVENTARIO
-' =========================================================
-
-package "Inventario · inventory\n<<Bounded Context · soporte>>" as BCInventario #E8F1FA {
-
-    package "Categoría de recurso\n<<Aggregate>>" as AgCategoria #F8FBFE {
-
-        class CategoriaRecurso <<Aggregate Root · Entity>> {
-            categoriaId : CategoriaRecursoId
-            nombre : String
-            tiempoMaximoPrestamo : Duracion
-        }
-    }
-
-
-    package "Recurso\n<<Aggregate>>" as AgRecurso #F8FBFE {
-
-        class Recurso <<Aggregate Root · Entity>> {
-            recursoId : RecursoId
-            categoriaId : CategoriaRecursoId
-            nombre : String
-            /disponible : Boolean
-        }
-    }
-
-
-    package "Ejemplar\n<<Aggregate>>" as AgEjemplar #F8FBFE {
-
-        enum EstadoEjemplar {
-            DISPONIBLE
-            PRESTADO
-            NO_DISPONIBLE
-        }
-
-
-        class Ejemplar <<Aggregate Root · Entity>> {
-            ejemplarId : EjemplarId
-            recursoId : RecursoId
-            estado : EstadoEjemplar
-        }
-
-
-        class ObservacionEjemplar <<Entity>> {
-            observacionId : ObservacionEjemplarId
-            fecha : FechaHora
-            descripcion : String
-        }
-
-
-        ' -------------------------------------------------
-        ' Relaciones reales
-        '
-        ' El nombre "observaciones" se coloca junto al
-        ' extremo 0..*, evitando la etiqueta flotante.
-        ' -------------------------------------------------
-
-        Ejemplar ..> EstadoEjemplar : estado
-
-        Ejemplar "1" *-- "0..*\nobservaciones" ObservacionEjemplar
-
-
-        ' -------------------------------------------------
-        ' ORDEN VISUAL DEL AGREGADO
-        '
-        '          EstadoEjemplar
-        '                |
-        '                |
-        '           Ejemplar -------------- Observaciones
-        ' -------------------------------------------------
-
-        EstadoEjemplar -[hidden]down-> Ejemplar
-
-        Ejemplar -[hidden]right-> ObservacionEjemplar
-    }
-
-
-    ' Los nombres se modelan como roles en los extremos.
-    CategoriaRecurso "1" <-- "0..*\nrecursos" Recurso
-
-    Recurso "1" --> "1..*\nejemplares" Ejemplar
-
-
-    note bottom of Recurso
-        Disponible si existe al menos
-        un ejemplar DISPONIBLE.
-    end note
-
-
-    ' Orden horizontal del bounded context.
-    AgCategoria -[hidden]right-> AgRecurso
-    AgRecurso -[hidden]right-> AgEjemplar
+class "Categoría" as C <<inventory · raíz>> #E1F2E9 {
+  plazo por defecto
 }
-
-
-' =========================================================
-' BOUNDED CONTEXT: PRÉSTAMOS
-' =========================================================
-
-package "Préstamos · loans\n<<Bounded Context · central>>" as BCPrestamos #FFF2CC {
-
-    package "Préstamo\n<<Aggregate>>" as AgPrestamo #FFFBEB {
-
-        class "Préstamo" as Prestamo <<Aggregate Root · Entity>> {
-            prestamoId : PrestamoId
-            usuarioId : UsuarioId
-            ejemplarId : EjemplarId
-
-            fechaInicio : FechaHora
-            fechaFin : FechaHora
-
-            /estado : EstadoPrestamo
-            /vencido : Boolean
-        }
-
-
-        enum EstadoPrestamo {
-            PLANIFICADO
-            ACTIVO
-            FINALIZADO
-        }
-
-
-        class "Devolución" as Devolucion <<Value Object>> {
-            fecha : FechaHora
-            observacion : String [0..1]
-
-            {invariant} fecha >= Prestamo.fechaInicio
-        }
-
-
-        Prestamo ..> EstadoPrestamo : estado
-
-        Prestamo "1" *-- "0..1\ndevolución" Devolucion
-
-
-        ' Orden visual interno.
-        Prestamo -[hidden]right-> EstadoPrestamo
-        EstadoPrestamo -[hidden]down-> Devolucion
-    }
-
-
-    note bottom of Prestamo
-        Un mismo ejemplar no puede tener
-        intervalos de préstamo superpuestos.
-    end note
+class "Recurso" as R <<inventory · raíz>> #E1F2E9 {
+  duración individual opcional
+  /disponibilidad
 }
-
-
-' =========================================================
-' BOUNDED CONTEXT: USUARIOS
-' =========================================================
-
-package "Usuarios · users\n<<Bounded Context · soporte>>" as BCUsuarios #E8F1FA {
-
-    package "Solicitud de registro\n<<Aggregate>>" as AgSolicitud #F8FBFE {
-
-        class SolicitudRegistro <<Aggregate Root · Entity>> {
-            solicitudId : SolicitudRegistroId
-            tipoUsuario : TipoUsuario
-            identificadorInstitucional : String [0..1]
-            fechaSolicitud : FechaHora
-            estado : EstadoSolicitud
-        }
-
-
-        class EvidenciaVinculacion <<Value Object>> {
-            informacion : String
-        }
-
-
-        SolicitudRegistro "1" *-- "0..*\nevidencias" EvidenciaVinculacion
-
-
-        SolicitudRegistro -[hidden]right-> EvidenciaVinculacion
-    }
-
-
-    package "Usuario\n<<Aggregate>>" as AgUsuario #F8FBFE {
-
-        class Usuario <<Aggregate Root · Entity>> {
-            usuarioId : UsuarioId
-            nombre : String
-            tipoUsuario : TipoUsuario
-            identificadorInstitucional : String [0..1]
-            vinculacionVigente : Boolean
-        }
-    }
-
-
-    enum TipoUsuario {
-        ESTUDIANTE
-        DOCENTE
-        ADMINISTRATIVO
-    }
-
-
-    enum EstadoSolicitud {
-        PENDIENTE
-        APROBADA
-        RECHAZADA
-    }
-
-
-    SolicitudRegistro ..> TipoUsuario : tipo
-
-    SolicitudRegistro ..> EstadoSolicitud : estado
-
-    SolicitudRegistro ..> Usuario : aprobación
-
-    Usuario ..> TipoUsuario : tipo
-
-
-    AgSolicitud -[hidden]down-> AgUsuario
+class "Accesorio de recurso" as A <<entidad>> #E1F2E9 {
+  nombre normalizado · activo
 }
-
-
-' =========================================================
-' BOUNDED CONTEXT: CONFIANZA
-' =========================================================
-
-package "Confianza · trust\n<<Bounded Context · soporte>>" as BCConfianza #E2F3E8 {
-
-    package "Perfil de confianza\n<<Aggregate>>" as AgPerfilConfianza #F4FBF6 {
-
-        class PerfilConfianza <<Aggregate Root · Entity>> {
-            perfilConfianzaId : PerfilConfianzaId
-            usuarioId : UsuarioId
-            porcentaje : PorcentajeConfianza
-            /nivel : NivelConfianza
-            /restringidoParaPrestamos : Boolean
-        }
-
-
-        class PorcentajeConfianza <<Value Object>> {
-            valor : Decimal
-
-            {invariant} 0 <= valor <= 100
-        }
-
-
-        enum NivelConfianza {
-            NIVEL_1
-            NIVEL_2
-            NIVEL_3
-            NIVEL_4
-        }
-
-
-        PerfilConfianza "1" *-- "1\nporcentaje" PorcentajeConfianza
-
-        PerfilConfianza ..> NivelConfianza : nivel derivado
-
-
-        PerfilConfianza -[hidden]right-> PorcentajeConfianza
-
-        PorcentajeConfianza -[hidden]right-> NivelConfianza
-    }
-
-
-    package "Sanción\n<<Aggregate>>" as AgSancion #F4FBF6 {
-
-        class "Sanción" as Sancion <<Aggregate Root · Entity>> {
-            sancionId : SancionId
-            usuarioId : UsuarioId
-
-            incumplimientoId : IncumplimientoId
-            reglaId : ReglaUsoId
-            versionReglaId : VersionReglaId
-            impuestaPorCuentaId : CuentaAccesoId
-
-            fechaInicio : FechaHora
-            fechaFin : FechaHora
-            estado : EstadoSancion
-
-            confianzaAnterior : PorcentajeConfianza
-            confianzaPosterior : PorcentajeConfianza
-            /cambioConfianza : Decimal
-        }
-
-
-        enum EstadoSancion {
-            ACTIVA
-            FINALIZADA
-            ABSUELTA
-        }
-
-
-        Sancion ..> EstadoSancion : estado
-
-
-        Sancion -[hidden]right-> EstadoSancion
-    }
-
-
-    package "Apelación\n<<Aggregate>>" as AgApelacion #F4FBF6 {
-
-        class "Apelación" as Apelacion <<Aggregate Root · Entity>> {
-            apelacionId : ApelacionId
-            sancionId : SancionId
-            usuarioId : UsuarioId
-
-            fechaSolicitud : FechaHora
-            motivo : String
-            estado : EstadoApelacion
-
-            fechaResolucion : FechaHora [0..1]
-            resueltaPorCuentaId : CuentaAccesoId [0..1]
-            fundamentoResolucion : String [0..1]
-        }
-
-
-        enum EstadoApelacion {
-            PENDIENTE
-            ACEPTADA
-            RECHAZADA
-        }
-
-
-        Apelacion ..> EstadoApelacion : resultado
-
-
-        Apelacion -[hidden]right-> EstadoApelacion
-    }
-
-
-    PerfilConfianza "1" --> "0..*\nsanciones por usuarioId" Sancion
-
-    Sancion "1" <-- "0..*\napelaciones por sancionId" Apelacion
-
-
-    note bottom of Sancion
-        Una sanción activa de restricción impide préstamos al estudiante
-        durante el intervalo registrado. Conserva la regla,
-        su versión y el cambio de confianza aplicados.
-    end note
-
-
-    note bottom of Apelacion
-        Solo una sanción activa puede apelarse.
-        El historial conserva cada solicitud y su resultado;
-        una apelación aceptada deja la sanción ABSUELTA.
-    end note
-
-
-    AgPerfilConfianza -[hidden]down-> AgSancion
-
-    AgSancion -[hidden]down-> AgApelacion
+class "Ejemplar" as E <<inventory · raíz>> #E1F2E9 {
+  código · EstadoEjemplar
+  CondicionFisica · habilitado
 }
+class "Observación" as O <<entidad>> #E1F2E9
+C "1" -- "0..*" R
+R "1" *-- "0..*" A
+R "1" -- "0..*" E
+E "1" *-- "0..*" O
+caption
+EstadoEjemplar · DISPONIBLE / RESERVADO / PRESTADO / NO_DISPONIBLE
+CondicionFisica · APTO / DANADO / INCOMPLETO / DANADO_E_INCOMPLETO / PERDIDO / ROBADO
+endcaption
+@enduml
 
-
-' =========================================================
-' ÁREA DE DOMINIO: REGLAS Y TÉRMINOS
-' =========================================================
-
-package "Reglas y términos\n<<Área de dominio · límite por validar>>" as AreaReglas #F1F5F9 {
-
-    ' =====================================================
-    ' COLUMNA DE REGLAS
-    ' =====================================================
-
-    package "Regla de uso\n<<Aggregate>>" as AgRegla #F8FAFC {
-
-        class ReglaUso <<Aggregate Root · Entity>> {
-            reglaId : ReglaUsoId
-            versionVigenteId : VersionReglaId
-        }
-    }
-
-
-    package "Versión de regla\n<<Aggregate>>" as AgVersionRegla #F8FAFC {
-
-        class VersionRegla <<Aggregate Root · Entity>> {
-            versionId : VersionReglaId
-            reglaId : ReglaUsoId
-
-            numero : Integer
-            titulo : String
-            descripcion : String
-
-            penalizacionPorcentual : Decimal
-            consecuencia : String
-            duracionRestriccionEstudiante : Duracion
-
-            estado : EstadoRegla
-
-            {invariant} versión histórica inmutable
-        }
-    }
-
-
-    enum EstadoRegla {
-        ACTIVA
-        INACTIVA
-    }
-
-
-    package "Incumplimiento\n<<Aggregate>>" as AgIncumplimiento #F8FAFC {
-
-        class Incumplimiento <<Aggregate Root · Entity>> {
-            incumplimientoId : IncumplimientoId
-            usuarioId : UsuarioId
-
-            reglaId : ReglaUsoId
-            versionReglaId : VersionReglaId
-
-            fecha : FechaHora
-            penalizacionAplicada : Decimal
-
-            {invariant} registro histórico inmutable
-        }
-    }
-
-
-    ReglaUso "1" --> "1..*\nversiones" VersionRegla
-
-    VersionRegla ..> EstadoRegla : estado
-
-    Incumplimiento "0..*" --> "1\nversión infringida" VersionRegla
-
-
-    ' =====================================================
-    ' COLUMNA DE TÉRMINOS
-    ' =====================================================
-
-    note "Historial de incumplimientos:\nconserva la versión de la regla\ny la penalización realmente aplicada." as NotaHistorial
-
-
-    package "Versión de términos\n<<Aggregate>>" as AgVersionTerminos #F8FAFC {
-
-        class VersionTerminos <<Aggregate Root · Entity>> {
-            versionTerminosId : VersionTerminosId
-            numero : Integer
-        }
-    }
-
-
-    package "Aceptación de términos\n<<Aggregate>>" as AgAceptacion #F8FAFC {
-
-        class "AceptaciónTérminos" as AceptacionTerminos <<Aggregate Root · Entity>> {
-            aceptacionId : AceptacionTerminosId
-            usuarioId : UsuarioId
-            versionTerminosId : VersionTerminosId
-            fecha : FechaHora
-        }
-    }
-
-
-    AceptacionTerminos "0..*" -up-> "1\nversión aceptada" VersionTerminos
-
-
-    ' =====================================================
-    ' ORDEN VISUAL INTERNO
-    ' =====================================================
-
-    AgRegla -[hidden]down-> AgVersionRegla
-
-    AgVersionRegla -[hidden]down-> AgIncumplimiento
-
-
-    NotaHistorial -[hidden]down-> AgVersionTerminos
-
-    AgVersionTerminos -[hidden]down-> AgAceptacion
-
-
-    AgRegla -[hidden]right-> NotaHistorial
-
-    AgVersionRegla -[hidden]right-> AgVersionTerminos
-
-    AgIncumplimiento -[hidden]right-> AgAceptacion
+@startuml dom-identidad
+!include estilo-modelos.iuml
+class "Solicitud de registro" as S <<users · raíz>> #E4EEF9 {
+  EstadoSolicitud · identidad declarada
 }
-
-
-' =========================================================
-' BOUNDED CONTEXT: AUTENTICACIÓN
-' =========================================================
-
-package "Autenticación · auth\n<<Bounded Context · genérico de apoyo>>" as BCAuth #F3E8FF {
-
-    package "Cuenta de acceso\n<<Aggregate>>" as AgCuenta #FAF5FF {
-
-        class CuentaAcceso <<Aggregate Root · Entity>> {
-            cuentaId : CuentaAccesoId
-            usuarioId : UsuarioId
-            rol : RolAcceso
-            /habilitada : Boolean
-        }
-    }
-
-
-    enum RolAcceso {
-        USUARIO
-        OPERADOR
-        ADMINISTRADOR
-    }
-
-
-    CuentaAcceso ..> RolAcceso : rol
-
-
-    AgCuenta -[hidden]right-> RolAcceso
+class "Usuario" as U <<users · raíz>> #E4EEF9 {
+  TipoUsuario · vinculación vigente
+  confianza [0..100] · /NivelConfianza
 }
+class "Cuenta de acceso" as C <<auth · raíz>> #F2E9F6 {
+  correo · RolAcceso · habilitada
+}
+class "Evidencia de vinculación" as E <<objeto de valor · users>> #E4EEF9
+class "Auditoría de usuario" as A <<entidad>> #E4EEF9
+S "0..*" -right- "0..1" U : usuario aprobado
+U "1" -- "0..1" C
+S "1" *-- "0..*" E
+S "0..1" -- "0..*" A
+U "0..1" -- "0..*" A
+caption
+TipoUsuario · ESTUDIANTE / DOCENTE / ADMINISTRATIVO
+NivelConfianza (derivado) · CRITICO / EN_OBSERVACION / CONFIABLE / EXCELENTE
+EstadoSolicitud · PENDIENTE / APROBADA / RECHAZADA
+RolAcceso · USUARIO / OPERADOR / ADMINISTRADOR
+endcaption
+@enduml
 
+@startuml dom-cierre
+!include estilo-modelos.iuml
+class "Préstamo" as P <<loans · raíz>> #FFF0D5
+class "Devolución" as D <<entidad>> #FFF0D5 {
+  fecha · observación
+}
+class "Inspección" as I <<entidad>> #FFF0D5 {
+  instante · componentes revisados
+}
+class "Cierre" as C <<entidad>> #FFF0D5 {
+  clave de solicitud · resultado
+}
+class "Evidencia de préstamo" as E <<entidad>> #FFF0D5 {
+  TipoEvidenciaPrestamo · huella
+}
+class "Usuario" as U <<actor · users>> #E4EEF9
+class "Cuenta de acceso" as A <<autor de carga · auth>> #F2E9F6
+P "1" -- "0..1" D
+P "1" -- "0..1" I
+P "1" -- "0..1" C
+P "1" -- "0..*" E
+I "0..*" -- "1" U
+E "0..*" -- "1" A
+caption
+TipoEvidenciaPrestamo · ENTREGA / DEVOLUCION / DANO / PERDIDA
+Inspeccionar no equivale a devolver; pérdida o robo pueden cerrar sin devolución.
+endcaption
+@enduml
 
-' =========================================================
-' RELACIONES ENTRE CONTEXTOS
-'
-' Las referencias concretas entre agregados se almacenan
-' mediante sus identificadores.
-' =========================================================
+@startuml dom-publicaciones
+!include estilo-modelos.iuml
+class "Regla de uso" as R <<rules · raíz>> #E2F2F1
+class "Versión de regla" as V <<entidad>> #E2F2F1 {
+  número · EstadoRegla
+  penalización · TipoSuspension
+}
+class "Versión de términos" as T <<rules · raíz>> #E2F2F1 {
+  número único · contenido
+}
+class "Aceptación de términos" as A <<entidad asociativa>> #E2F2F1 {
+  fecha · única por usuario y versión
+}
+class "Usuario" as U <<users>> #E4EEF9
+class "Solicitud de registro" as S <<users>> #E4EEF9
+R "1" *-- "1..*" V : historial
+R "0..1" -- "1" V : vigente
+V "0..*" .. "0..*" T : manifiesto, no FK
+T "1" -- "0..*" A
+U "1" -- "0..*" A
+T "0..1" -- "0..*" S
+caption
+EstadoRegla · ACTIVA / INACTIVA     ·     TipoSuspension · NINGUNA / TEMPORAL / INDEFINIDA
+Las versiones exactas se resuelven por manifiesto o compatibilidad histórica, sin tabla puente.
+endcaption
+@enduml
 
-BCPrestamos ..> BCInventario : consulta\n disponibilidad
+@startuml dom-episodios
+!include estilo-modelos.iuml
+class "Incumplimiento" as I <<rules · raíz>> #F9E8E4 {
+  fecha · penalización aplicada
+  origen del episodio, si corresponde
+}
+class "Ajuste" as A <<entidad histórica>> #F9E8E4 {
+  gravedad · efecto · saldo antes/después
+}
+class "Reserva" as R <<loans>> #FFF0D5
+class "Préstamo" as P <<loans>> #FFF0D5
+class "Categoría" as C <<inventory>> #E1F2E9
+class "Versión de términos" as T <<rules>> #E2F2F1
+class "Regla de uso" as G <<rules>> #E2F2F1
+class "Versión de regla" as V <<rules>> #E2F2F1
+R "0..1" -- "0..1" I
+P "0..1" -- "0..*" I
+C "0..1" -- "0..*" I
+T "0..1" -- "0..*" I
+I "0..*" -- "1" G
+I "0..*" -- "1" V
+I "1" *-- "0..*" A
+A "0..*" -- "1" V
+caption
+OrigenIncumplimiento · MORA / DANO / PERDIDA
+Un episodio por (préstamo, origen). La inasistencia se vincula a la reserva.
+endcaption
+@enduml
 
-BCPrestamos ..> BCUsuarios : identifica\n usuario
+@startuml dom-revision
+!include estilo-modelos.iuml
+class "Usuario" as U <<users · titular>> #E4EEF9
+class "Incumplimiento" as I <<rules · raíz>> #F9E8E4
+class "Sanción" as S <<rules · raíz>> #F9E8E4 {
+  EstadoSancion · intervalo
+  confianza anterior y posterior
+}
+class "Apelación" as A <<rules · raíz>> #F9E8E4 {
+  EstadoApelacion · resolución
+}
+class "Cuenta de acceso" as C <<auth · resolutora>> #F2E9F6
+class "Regla de uso" as R <<rules>> #E2F2F1
+class "Versión de regla" as V <<rules>> #E2F2F1
+U "1" -- "0..*" I
+U "1" -- "0..*" S
+U "1" -- "0..*" A
+I "0..1" -right- "0..1" S
+I "1" -- "0..1" A
+S "0..1" -- "0..1" A
+S "0..*" -- "0..1" R
+S "0..*" -- "0..1" V
+A "0..*" -- "0..1" C
+caption
+EstadoSancion · PROGRAMADA / ACTIVA / FINALIZADA / ABSUELTA
+EstadoApelacion · PENDIENTE / ACEPTADA / RECHAZADA
+endcaption
+@enduml
 
-BCPrestamos ..> BCConfianza : consulta habilitación\n y sanciones activas
-
-BCAuth ..> BCUsuarios : identidad\n y acceso
-
-AreaReglas ..> BCConfianza : origina cambios de confianza\n y sanciones
-
-BCConfianza ..> BCUsuarios : referencia usuarioId
-
-BCConfianza ..> BCAuth : referencia operador\n y administrador
-
-
-' =========================================================
-' ORDEN VISUAL GLOBAL
-' =========================================================
-
-BCInventario -[hidden]right-> BCPrestamos
-
-BCPrestamos -[hidden]right-> BCUsuarios
-
-BCUsuarios -[hidden]down-> BCConfianza
-
-BCPrestamos -[hidden]down-> BCAuth
-
-BCConfianza -[hidden]right-> AreaReglas
-
-
-BCAuth -[hidden]right-> AreaReglas
-
-
-' =========================================================
-' LEYENDA
-' =========================================================
-
-legend bottom
-
-|= Estereotipo |= Significado |
-| <<Bounded Context>> | Límite de un modelo de dominio |
-| <<Aggregate>> | Límite de consistencia |
-| <<Aggregate Root · Entity>> | Raíz del agregado |
-| <<Entity>> | Objeto del dominio con identidad |
-| <<Value Object>> | Valor definido por sus atributos |
-
-Las referencias entre bounded contexts se realizan por identificador.
-Los atributos derivados se indican mediante /.
-Apelaciones permanece dentro de Confianza porque revisa el ciclo de vida
-de una sanción; no se justifica todavía un bounded context independiente.
-
-endlegend
-
-
+@startuml dom-instantaneas
+!include estilo-modelos.iuml
+class "Configuración de reservas" as C <<system · raíz singleton>> #E5EFF4 {
+  versión · espera · horario semanal
+}
+class "Instantánea de configuración" as S <<objeto de valor · CopyLoanSnapshot>> #E1F2E9 {
+  política y duración efectiva · accesorios
+  horario y publicación, si constan
+}
+class "Reserva" as R <<loans>> #FFF0D5
+class "Préstamo" as P <<loans>> #FFF0D5
+class "Inspección" as I <<loans>> #FFF0D5
+class "Componente inspeccionado" as K <<objeto de valor>> #FFF0D5 {
+  accesorio capturado · recibido
+}
+C ..> S : se copia por valor
+R "0..1" *-- "0..1" S
+P "0..1" *-- "0..1" S
+I "0..1" *-- "0..1" S
+I "1" *-- "0..*" K
+caption
+Las operaciones conservan copias por valor, no FK a la configuración actual.
+Cada copia pertenece a un solo registro: reserva, préstamo o inspección.
+endcaption
 @enduml
