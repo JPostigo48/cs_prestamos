@@ -1,160 +1,139 @@
-# Sistema de gestión de préstamos universitarios
+# CS Préstamos · v0.2.7
 
-Sistema para registrar y controlar préstamos de libros, equipos y otros recursos académicos de una institución universitaria. Centraliza usuarios, recursos, ejemplares físicos y préstamos para consultar disponibilidad y conocer qué unidad tiene asignada cada usuario.
+CS Préstamos gestiona la circulación de libros, equipos electrónicos y material deportivo de la Escuela Profesional de Ciencia de la Computación (EPCC) de la UNSA. Centraliza la disponibilidad de **ejemplares físicos**, evita asignaciones simultáneas de una misma unidad y conserva quién la reservó, cuándo se entregó y cómo se cerró la operación.
 
-> **Índice documental:** [docs](docs/README.md) y [operación DB](docs/operations/database.md). v0.2.7 es una integración local, sin publicación ni certificación de PostgreSQL/Neon; las notas de v0.2.6 que siguen pertenecen a su corte histórico.
+El sistema integra registro y revisión de cuentas, inventario, reservas, préstamos, devoluciones e inspección de accesorios. Los roles son **Usuario**, **Operador** y **Administrador**. La confianza determina parte de la elegibilidad: se inicia en 75 %, puede mejorar por devoluciones puntuales sin incidencias y puede reducirse por faltas. Las sanciones, suspensiones y apelaciones conservan el historial y la política aplicada.
 
-## Estado actual
+## Requisitos previos
 
-**v0.2.7 — integración local, no publicada.** Presentación de términos desde API y reglas directas, documentación centralizada y CLI de mantenimiento bajo guardas; alcance y límites en [CHANGELOG](CHANGELOG.md). El corte anterior permanece en [v0.2.6](docs/development/integration-v026.md); la puerta de promoción de [v0.2.5](docs/development/performance-v025-verification.md) sigue independiente.
+- **Node.js 24.x y npm 11.x**, combinación recomendada para la entrega. Prisma requiere Node.js **22.18.0 o superior**; el flujo del proyecto usa Node.js 24. Comprueba tu instalación con `node -v` y `npm -v`.
+- **Navegador web** y conexión de red para instalar dependencias y acceder a los servicios remotos configurados.
+- **PostgreSQL accesible y con esquema compatible**. Usa PostgreSQL **16 o superior** para contar con todas las funciones, incluida la cronología de recursos. Docker con Compose solo es necesario si eliges ejecutar PostgreSQL con el servicio local incluido; no hace falta para Neon.
+- **Supabase Storage** configurado para las evidencias. Si recibiste el entorno de evaluación preparado, reutiliza esa configuración.
 
-El repositorio ya cuenta con una base técnica ejecutable del backend:
+## A. Guía rápida: ejecutar desde el ZIP de entrega
 
-- API NestJS con TypeScript y organización modular basada en DDD/Clean Architecture;
-- módulos `auth`, `users`, `inventory`, `loans` y `rules` conectados mediante NestJS;
-- módulo `inventory` con comportamiento, persistencia Prisma y pruebas;
-- esqueletos tipados de los demás módulos, cuyos casos de uso pendientes conservan `// TODO`;
-- contrato Prisma, migraciones y seeds en [`backend/prisma/`](backend/prisma/);
-- PostgreSQL reproducible mediante [`docker-compose.yml`](docker-compose.yml);
-- build, lint y pruebas configurados en [`backend/package.json`](backend/package.json).
+Si `backend/.env` ya está configurado y la base de evaluación ya fue inicializada, **no ejecutes migraciones, inicializaciones ni resets**. El arranque normal no requiere volver a cargar los datos de demostración.
 
-El frontend en [`frontend/`](frontend/) utiliza Vue 3, TypeScript, Vite, Tailwind CSS y Lucide. `/login` autentica contra la API; `/register` presenta solicitudes de registro y `/app` consulta datos reales del usuario. `/prototype` mantiene la demostración con datos locales. `/project` presenta planificación y diagramas derivados del repositorio, separado de los módulos de negocio. El [análisis de requisitos](docs/requirements/README.md) y la [planificación](docs/planning/README.md) describen el alcance previsto; no debe interpretarse que toda funcionalidad documentada ya está implementada.
+1. Descomprime el ZIP y abre una terminal en la raíz, donde están este README y el `package.json` principal.
+2. Instala las dependencias de ambos paquetes con sus archivos de bloqueo:
 
-## Alcance planificado
+   ```bash
+   npm ci --prefix backend
+   npm ci --prefix frontend
+   ```
 
-- Solicitud, verificación y aprobación de cuentas para usuarios vinculados con la EPCC.
-- Registro y consulta de recursos, sus ejemplares físicos y su disponibilidad.
-- Registro de préstamos y devoluciones, considerando disponibilidad, habilitación del usuario y restricciones vigentes.
-- Consulta de préstamos activos, vencimientos e historial por usuario.
-- Autenticación y control de acceso según permisos.
-- Gestión del porcentaje y nivel de confianza del usuario.
-- Gestión dinámica de reglas, incumplimientos, sanciones, apelaciones y versiones de términos y condiciones.
+3. Desde la raíz, inicia el backend y deja su terminal abierta:
 
-La planificación contempla estudiantes, docentes y personal administrativo, tiempos de préstamo por categoría y restricciones configurables. Permanecen pendientes, entre otros valores, los umbrales y porcentaje inicial de confianza, las restricciones concretas por nivel y el posible límite de préstamos activos para estudiantes. El detalle vigente se mantiene en [`docs/requirements/`](docs/requirements/README.md).
+   ```bash
+   npm run back
+   ```
 
-## Tecnologías
+4. En otra terminal, también desde la raíz, inicia el frontend:
 
-| Área | Tecnología |
+   ```bash
+   npm run front
+   ```
+
+5. Abre [el inicio de sesión](http://localhost:5173/login) y utiliza la cuenta de demostración proporcionada por el equipo. Para consultar el proyecto sin iniciar sesión, abre [Project Showcase](http://localhost:5173/project).
+
+| Servicio | Dirección local predeterminada |
 | --- | --- |
-| Frontend | Vue 3, TypeScript, Vite, Tailwind CSS y Lucide |
-| Backend | NestJS con TypeScript |
-| Persistencia | PostgreSQL y Prisma |
-| Pruebas | Vitest |
-| Comunicación | API HTTP |
-| Modelado y documentación | DDD, Clean Architecture, UML, Structurizr y PlantUML |
+| Frontend (Vite) | [http://localhost:5173](http://localhost:5173). Si el puerto está ocupado, usa la URL que muestra Vite. |
+| Backend (NestJS) | [http://localhost:3000](http://localhost:3000). Vite reenvía `/api` a ese puerto; para comprobar PostgreSQL desde el backend, consulta [`/health/database`](http://localhost:3000/health/database). |
 
-## Organización actual
+Si la API no responde, revisa la terminal del backend y confirma que el destino configurado es accesible y que el servidor escucha en el puerto esperado. **No intentes corregir un fallo de arranque con `db:init` o `db:reset`.** Si falta configuración en el ZIP, usa el escenario B.
 
-```text
-.
-├── backend/
-│   ├── prisma/
-│   │   ├── contract.prisma
-│   │   ├── migrations/
-│   │   ├── scripts/ (init, reset y reparación)
-│   │   └── seeds/ (datos y preparación internos)
-│   └── src/
-│       ├── modules/
-│       │   ├── auth/
-│       │   ├── inventory/
-│       │   ├── loans/
-│       │   ├── rules/
-│       │   └── users/
-│       └── shared/infrastructure/prisma/
-├── docs/
-│   ├── architecture/
-│   │   ├── structurizr/
-│   │   └── uml/
-│   ├── planning/
-│   └── requirements/
-├── frontend/
-│   └── src/modules/
-│       ├── auth/
-│       ├── project-showcase/
-│       ├── prototype/
-│       └── users/
-├── scripts/generate-project-showcase.mjs
-├── docker-compose.yml
-├── package.json
-├── sonar-project.properties
-├── sonar.sh
-└── README.md
+## B. Configuración desde cero
+
+### 1. Configura el entorno
+
+No hay archivos `.env.example` versionados. Si el ZIP trae archivos de configuración, consérvalos; si no, usa la siguiente referencia. Los valores son **ficticios** y se deben sustituir únicamente en el archivo local.
+
+**`backend/.env`** (obligatorio para arrancar si las variables no están ya provistas al proceso):
+
+```dotenv
+DATABASE_URL=postgresql://usuario_demo:REEMPLAZAR@127.0.0.1:5432/cs_prestamos
+JWT_SECRET=REEMPLAZAR_POR_UN_SECRETO_ALEATORIO_LARGO
+SUPABASE_URL=https://tu-proyecto.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=REEMPLAZAR_POR_LA_CLAVE_PRIVADA_DEL_PROYECTO
 ```
 
-[`backend/README.md`](backend/README.md) contiene los comandos de instalación, ejecución, generación de Prisma y validación.
+- **PostgreSQL:** crea una base y un usuario autorizados, y adapta la URI al destino. Si usas **Neon**, usa la cadena de conexión de la base asignada, con TLS. Para `db:init` y `db:reset`, la CLI solo admite un destino local de loopback o el **endpoint directo de Neon** (sin `-pooler`); revisa las guardas en la [guía de operaciones](docs/operations/database.md). Con Neon no ejecutes `npm run db`. Para usar el contenedor local del repositorio con Docker Compose, ejecuta `npm run db` y configura la conexión correspondiente al puerto **5432**. Este comando inicia PostgreSQL; no crea el esquema de la aplicación ni carga datos.
+- **Autenticación:** configura un `JWT_SECRET` propio. `JWT_EXPIRES_IN` es opcional (valor predeterminado del emisor: `3600s`). El acceso de la entrega utiliza credenciales propias; no requiere configurar Google.
+- **Evidencias:** configura `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` en el **backend** y crea el bucket privado `loan-evidence`. Para separar los adjuntos de registro, crea otro bucket privado y configura `REGISTRATION_EVIDENCE_BUCKET` con su nombre; si no se define, se usa `loan-evidence`. La aplicación guarda referencias y metadatos en PostgreSQL y controla el acceso a los archivos. Nunca pongas la clave privada en un archivo del frontend.
+- **Puerto:** `PORT` es opcional y vale `3000` por defecto. Para el arranque local mantén ese puerto, que es el destino del proxy de Vite.
 
-## Ejecución local
+**`frontend/.env`** es opcional. Si no existe, la aplicación usa `/api` y el proxy local. Solo cuando el entorno lo requiera, define `VITE_API_BASE_URL` con la ruta o URL pública de una API accesible desde el navegador. Las variables `VITE_*` no son privadas.
 
-Con Docker disponible y la variable `DATABASE_URL` configurada para el backend, se instalan las dependencias sin salir de la raíz:
+No publiques archivos `.env` ni CSV privados. Para una entrega académica usa datos y servicios de demostración aislados; facilita los accesos únicamente por el canal acordado con la docente.
+
+### 2. Instala dependencias y prepara el esquema si es nuevo
+
+Desde la raíz, ejecuta los dos comandos `npm ci` del escenario A. Prisma se usa en modo *contract-first*: el contrato está en [`backend/prisma/contract.prisma`](backend/prisma/contract.prisma) y los artefactos `contract.json` y `contract.d.ts` ya se incluyen en el repositorio. **No hay que regenerarlos en un ZIP completo.** Solo si faltan o si se cambió el contrato, el comando vigente es:
 
 ```bash
-npm install --prefix backend
-npm install --prefix frontend
+npm --prefix backend run prisma:generate
 ```
 
-Después se inician los servicios desde la raíz:
+Para una **base nueva y autorizada**, revisa el estado del esquema con `npm run prisma:status`. Tras revisar las migraciones pendientes y confirmar el destino, `npm run prisma` aplica las migraciones. Separa este paso de la carga de datos iniciales: `db:init` no crea ni repara tablas. Si el esquema es compatible y la base ya tiene datos de evaluación, vuelve al escenario A.
+
+### 3. Inicializa los datos solo si todas las tablas están vacías
+
+| Acción | Qué hace |
+| --- | --- |
+| **Arranque normal** · `npm run back` y `npm run front` | Usa la base ya preparada. No instala el esquema ni vuelve a sembrar datos. |
+| **Inicialización** · `db:init` | Carga datos de demostración únicamente si las 25 tablas de negocio están vacías y el esquema es compatible. Requiere los CSV privados autorizados de `backend/seed-private/`, además de los insumos versionados. |
+| **Reconstrucción** · `db:reset` y luego `db:init` | Procedimiento excepcional de mantenimiento. El reset elimina los datos de las tablas de negocio y no crea respaldo. **No lo ejecutes sobre el entorno preparado para la evaluación.** |
+
+La carga inicial incluye **55 usuarios** con cuentas y aceptaciones de demostración, las categorías institucionales, **23 recursos, 45 ejemplares, 46 accesorios y 35 políticas**, la publicación inicial de términos y la configuración del horario y la espera de recogida.
+
+**Validación y aplicación de init.** La CLI de mantenimiento no carga `backend/.env` automáticamente. Si la consola no tiene el entorno provisto, utiliza el método de la [guía de operaciones](docs/operations/database.md#secuencia-futura-en-powershell-desde-la-raíz-no-ejecutar-sin-autorización-de-escritura) para pasarlo al proceso sin mostrar credenciales. Ejecuta desde la raíz, con el backend y demás escritores detenidos:
 
 ```bash
-npm run db
-npm run back
-npm run front
+npm run db:init -- --validate-inputs
+npm run db:init -- --dry-run
 ```
 
-`db` inicia PostgreSQL en segundo plano. `back` y `front` mantienen procesos activos y deben ejecutarse en terminales separadas. La ruta `/login` requiere el backend en el puerto 3000; Vite redirige `/api` a ese servidor. `/prototype` continúa disponible sin backend como demostración. Project Showcase puede actualizar sus datos y SVG con `npm run project:generate`; los requisitos de generación están en [`frontend/README.md`](frontend/README.md).
-
-### Actualizar el esquema de la base configurada
-
-Desde la raíz y únicamente sobre un destino autorizado, consultar el estado de las migraciones:
-
-```bash
-npm run prisma:status
-```
-
-No ejecutar `npm run prisma` sin revisión y autorización independientes de cada migración: puede escribir sobre la base configurada y no sustituye las guardas de init/reset. Revisar [mantenimiento](docs/operations/database.md) y [reparación histórica parcial](docs/architecture/rules-schema-repair.md); no usar init para corregir tablas existentes. No hace falta iniciar Docker si el destino aprobado es Neon.
-
-### Mantenimiento de datos (desde la raíz)
-
-Los alias raíz delegan al backend sin duplicar lógica; pasar flags después de `--`. La validación local no conecta a DB; el dry-run de reset requiere un destino autorizado y solo consulta dentro de una transacción de solo lectura:
+El primer comando valida insumos sin conectarse; el segundo consulta el destino autorizado y muestra la **huella SHA-256**. Solo si el esquema es compatible, todos los conteos son cero y tienes autorización para escribir, indica esa misma huella en los flags requeridos:
 
 ```powershell
-npm run db:init -- --validate-inputs
-npm run db:reset -- --dry-run
+$huella = Read-Host 'Huella SHA-256 mostrada por db:init --dry-run'
+# Para una base local autorizada:
+npm run db:init -- --apply "--target=$huella" "--writers-stopped=$huella"
+# Para Neon autorizado, usa este comando en lugar del anterior:
+# npm run db:init -- --apply "--target=$huella" "--writers-stopped=$huella" "--confirm-remote=$huella"
 ```
 
-Para la configuración segura de `DATABASE_URL` y los comandos futuros de escritura, seguir la [guía operativa](docs/operations/database.md). Ninguno de estos dos comandos autoriza un reset o init real.
+El reset opcional usa otros argumentos: `npm run db:reset -- --dry-run` para inspeccionar y `npm run db:reset -- --confirm-target=DESTINO_EXACTO` para aplicar. Sustituye `DESTINO_EXACTO` por el identificador `host:puerto/base/public` mostrado por la CLI; no uses la URI de conexión ni los flags de init. Consulta los requisitos de autorización, respaldo y ventana sin escritores en [Operaciones de base de datos](docs/operations/database.md) antes de considerar una reconstrucción.
 
-## Arquitectura
+## Guía breve de uso
 
-El backend separa cada módulo en las capas que necesita:
+Ingresa en [`/login`](http://localhost:5173/login) con tu cuenta de demostración. El panel [`/app`](http://localhost:5173/app) muestra las acciones habilitadas para tu rol. Si no tienes una cuenta asignada, [`/register`](http://localhost:5173/register) permite solicitar una; la solicitud no da acceso hasta la aprobación.
 
-- **Dominio:** entidades, reglas e interfaces de repositorios, sin dependencias de NestJS, Prisma o HTTP.
-- **Aplicación:** casos de uso y puertos que dependen de abstracciones.
-- **Infraestructura:** repositorios Prisma y adaptadores técnicos.
-- **Presentación:** controllers y DTO de la API.
+- **Usuario:** consulta el catálogo y la disponibilidad, reserva una unidad concreta, revisa sus reservas y préstamos, y consulta su confianza, sanciones y opciones de apelación. Un estudiante tiene un solo cupo entre reserva confirmada y préstamo activo.
+- **Operador:** verifica la recogida, registra entregas y préstamos, inspecciona componentes y registra devoluciones, incidencias y evidencias según sus permisos.
+- **Administrador:** gestiona usuarios, inventario, reglas y publicaciones, sanciones, apelaciones, horario y ventana de recogida.
 
-`PrismaService` y `PrismaModule` son infraestructura compartida. El contrato, las migraciones y los seeds permanecen fuera de `src/`, por lo que el trabajo de persistencia puede evolucionar sin alterar la separación de capas.
+En [`/project`](http://localhost:5173/project), el **Project Showcase** permite explorar la arquitectura, los modelos, la API, la base de datos y las políticas. En **Equipo** se consultan interactivamente las entregas agrupadas por fase y sprint y la participación por integrante; la [planificación completa](docs/planning/README.md) está en la documentación. No es necesario generar los diagramas para ver los que se incluyen en la entrega.
 
-El [modelo UML](docs/architecture/uml/README.md) y las [vistas Structurizr](docs/architecture/structurizr/README.md) describen el diseño conceptual vigente: **Préstamos** es el contexto central; **Usuarios**, **Inventario** y **Confianza** son de soporte; **Autenticación** es genérico de apoyo; el límite de **Reglas y Términos** sigue por validar. Esta clasificación no implica microservicios.
+## Arquitectura y tecnologías
 
-La estructura de código integrada desde `develop` es anterior a la separación conceptual de `trust`: por ahora conserva contratos provisionales de confianza y sanciones en `users`, y de apelaciones en `rules`. No se considera la arquitectura objetivo ni se debe extender ese reparto accidental; su alineación con el contexto `trust` queda como trabajo pendiente.
+La aplicación web usa **Vue 3, TypeScript, Vite, Tailwind CSS y Lucide**. Consume una API REST de **NestJS** que autoriza por rol y titularidad con **JWT** y almacena contraseñas con **Argon2id**. Los datos de negocio se conservan en **PostgreSQL** mediante **Prisma**; los archivos de evidencia se almacenan en **Supabase Storage**.
 
-## Reglas de dominio principales
+El backend es un **monolito modular** organizado con DDD y capas de presentación, aplicación, dominio e infraestructura. Separa autenticación, usuarios, inventario, circulación, reglas y términos, y configuración del sistema. Al arrancar, el planificador reconstruye los vencimientos a partir de PostgreSQL y los programa en memoria mediante un único temporizador.
 
-- `Recurso` representa una entrada conceptual del catálogo y `Ejemplar` una copia física concreta.
-- Un recurso tiene uno o más ejemplares; cada ejemplar pertenece exactamente a un recurso.
-- Un recurso está disponible mientras exista al menos un ejemplar disponible.
-- Cada préstamo identifica un usuario y un ejemplar concretos mediante sus identificadores.
-- Un ejemplar no puede participar en préstamos activos o planificados con intervalos superpuestos.
-- Registrar un préstamo y ocupar el ejemplar debe realizarse de forma consistente.
-- La devolución finaliza el préstamo y libera el ejemplar solo cuando su estado permite continuar prestándolo.
-- Los cambios en reglas no deben alterar retroactivamente penalizaciones, sanciones ni incumplimientos históricos.
+## Para asistentes de programación
 
-## Pendientes conocidos
+1. Lee este README y la documentación operativa pertinente. Inspecciona los scripts de los `package.json` de la raíz, backend y frontend antes de ejecutar comandos.
+2. Comprueba si existen `backend/.env` y `frontend/.env` **sin imprimir su contenido**. Reutiliza la configuración existente sin sobrescribirla. No muestres, registres ni publiques credenciales o datos de demostración.
+3. Si faltan dependencias, instala con los comandos de la guía rápida. Levanta el sistema con `npm run back` y `npm run front` en terminales separadas desde la raíz.
+4. Si el backend ya está activo contra esa base, reutilízalo. **No inicies múltiples instancias contra la misma base:** el planificador es local al proceso y no coordina vencimientos entre instancias.
+5. No reinicialices la base ni ejecutes resets o migraciones destructivas para levantar el proyecto. Si faltan datos o configuración, informa del bloqueo sin modificar los datos de demostración sin autorización.
 
-- Implementar la lógica de negocio marcada con `// TODO` en los módulos que hoy son esqueletos.
-- Alinear el código con el bounded context `trust` definido por la documentación vigente.
-- Completar las operaciones del frontend que todavía no están integradas, como reservas, renovaciones y los paneles de operador y administrador; Project Showcase no sustituye esa implementación.
-- Definir credenciales, proveedor y flujo definitivo de autenticación.
-- Definir los valores pendientes del modelo de confianza y las restricciones por tipo de usuario.
-- Cerrar los contratos definitivos de la API y la estrategia transaccional para préstamos concurrentes.
-- Revisar el contrato Prisma cuando las decisiones de dominio pendientes se resuelvan, sin reconstruir migraciones por motivos puramente arquitectónicos.
+## Documentación adicional
+
+- [Arquitectura y modelos UML/físico](docs/architecture/uml/README.md) · [Integración frontend–backend](docs/architecture/frontend-integration.md)
+- [Requisitos](docs/requirements/README.md) · [Reglas de negocio](docs/requirements/business-rules.md) · [Términos y condiciones](docs/requirements/terms-and-conditions.md)
+- [Operaciones de base de datos](docs/operations/database.md) · [Planificación](docs/planning/README.md) · [Aportes del equipo](docs/planning/academic-progress.md)
+- [Índice de documentación](docs/README.md) · [CHANGELOG](CHANGELOG.md)
