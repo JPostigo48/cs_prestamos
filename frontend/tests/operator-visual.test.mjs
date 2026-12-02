@@ -37,7 +37,8 @@ for (const [name, component, param, option] of [
     await event(findAll(app.root, n => n.props['aria-label'] === 'Página siguiente')[0], 'click')
     await model(find(app.root, 'input'), ' REV-001 ')
     assert.equal(calls.length, 2)
-    await model(find(app.root, 'select'), option)
+    if (name === 'Solicitudes') await event(find(app.root, 'button', 'Aprobadas'), 'click')
+    else await model(find(app.root, 'select'), option)
     assert.deepEqual(calls.slice(2), [{ [param]: option, institutionalId: 'REV-001', page: '1', limit: '20' }])
     assert.match(text(app.root), /Cargando/)
     t.mock.timers.tick(301)
@@ -81,7 +82,8 @@ for (const [name, component, param, initial, option] of [
     await event(input, 'compositionend')
     assert.equal(calls.length, 2)
     if (selectAfter) {
-      await model(find(app.root, 'select'), option)
+      if (name === 'Solicitudes') await event(find(app.root, 'button', 'Rechazadas'), 'click')
+      else await model(find(app.root, 'select'), option)
     } else {
       t.mock.timers.tick(299); await flush()
       assert.equal(calls.length, 2)
@@ -218,14 +220,21 @@ test('solicitudes: evidencia imagen, filtros HTTP; aprobación crea cuenta origi
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls = []
   globalThis.fetch = async (url, options) => {
+    if (String(url).startsWith('data:')) return new Response(Buffer.from(String(url).split(',')[1], 'base64'), { headers: { 'content-type': 'image/png' } })
     calls.push({ url: String(url), options })
-    return Response.json(options.method === 'POST' ? { request: { ...request, status: 'APROBADA' }, user: { id: 'new-user' } } : { items: [request], total: 1, page: 1, limit: 20 })
+    return Response.json(options.method === 'POST' ? { request: { ...request, status: 'APROBADA' }, user: { id: 'new-user' } } : String(url).endsWith(request.id) ? request : { items: [request], total: 1, page: 1, limit: 20 })
   }
+  const oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL
+  URL.createObjectURL = () => 'blob:imagen-prueba'
+  URL.revokeObjectURL = () => {}
   const app = mount(Requests)
   try {
     await flush()
-    assert.equal(find(app.root, 'img').props.src, png)
+    assert.equal(find(app.root, 'img'), undefined)
+    await event(find(app.root, 'button', 'Ver evidencia'), 'click'); await flush(); await flush()
+    assert.equal(find(app.root, 'img').props.src, 'blob:imagen-prueba')
     assert.doesNotMatch(text(app.root), /base64/)
+    await event(find(find(app.root, 'dialog'), 'button', 'Cerrar'), 'click')
     await model(find(app.root, 'input'), ' TEST-01 ')
     t.mock.timers.tick(300)
     await flush()
@@ -239,7 +248,7 @@ test('solicitudes: evidencia imagen, filtros HTTP; aprobación crea cuenta origi
     assert.equal(calls.filter(call => call.options.method === 'POST').length, 1)
     assert.equal(calls.find(call => call.options.method === 'POST').url, `/api/users/registration-requests/${request.id}/approve`)
     assert.equal(find(app.root, 'button', 'Crear cuenta de acceso'), undefined)
-  } finally { app.unmount() }
+  } finally { app.unmount(); URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke }
 })
 
 test('solicitudes incompletas: bloquear aprobación y mostrar motivos seguros, nunca base64 crudo; rechazo sigue disponible', async () => {
@@ -275,15 +284,21 @@ test('solicitudes incompletas: bloquear aprobación y mostrar motivos seguros, n
 
 test('imagen no decodificable bloquea aprobación; cuenta aprobada nunca ofrece alta manual incluso al administrador', async () => {
   auth.saveSession(session('ADMINISTRADOR'))
-  globalThis.fetch = async () => Response.json({ items: [request, { ...request, id: 'approved', status: 'APROBADA', approvedUserId: 'user-created' }], total: 2, page: 1, limit: 20 })
+  globalThis.fetch = async url => String(url).startsWith('data:')
+    ? new Response(Buffer.from(String(url).split(',')[1], 'base64'), { headers: { 'content-type': 'image/png' } })
+    : Response.json(String(url).endsWith(request.id) ? request : { items: [request, { ...request, id: 'approved', status: 'APROBADA', approvedUserId: 'user-created' }], total: 2, page: 1, limit: 20 })
+  const oldCreate = URL.createObjectURL, oldRevoke = URL.revokeObjectURL
+  URL.createObjectURL = () => 'blob:imagen-prueba'
+  URL.revokeObjectURL = () => {}
   const app = mount(Requests)
   try {
     await flush()
     assert.equal(find(app.root, 'button', 'Crear cuenta de acceso'), undefined)
-    await event(find(app.root, 'img'), 'error')
-    assert.equal(find(app.root, 'button', 'Aprobar vinculación').props.disabled, true)
+    await event(find(app.root, 'button', 'Ver evidencia'), 'click'); await flush(); await flush()
+    await event(find(app.root, 'img'), 'error'); await flush()
     assert.match(text(app.root), /no pudo visualizarse/)
-  } finally { app.unmount() }
+    assert.equal(find(app.root, 'button', 'Aprobar vinculación').props.disabled, true)
+  } finally { app.unmount(); URL.createObjectURL = oldCreate; URL.revokeObjectURL = oldRevoke }
 })
 
 test('aprobación incierta: cerrar y reabrir no permite duplicar la decisión', async () => {
@@ -358,7 +373,7 @@ test('faltan detalles de titular y ejemplar: no aparecen identificadores en fila
 
 test('entrega confirmada: revalida reservas y ambas listas sin repetir Activos recién consultado', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
-  const reservation = { id: 'reservation-visual', copyId: loan.copyId, userId: loan.userId, requestedAt: '2099-01-01T00:00:00Z', pickupDeadline: '2099-01-01T01:00:00Z', configurationSnapshot: null, status: 'CONFIRMADA' }
+  const reservation = { id: 'reservation-visual', copyId: loan.copyId, userId: loan.userId, requestedAt: new Date(Date.now() - 60_000).toISOString(), pickupDeadline: new Date(Date.now() + 3_600_000).toISOString(), configurationSnapshot: null, status: 'CONFIRMADA' }
   let activeReads = 0, overdueReads = 0, reservationReads = 0, writes = 0
   globalThis.fetch = async (url, options) => {
     if (url.includes('/reservations?')) { reservationReads++; return Response.json({ items: writes ? [] : [reservation], total: writes ? 0 : 1, page: 1, limit: 20 }) }
@@ -384,7 +399,7 @@ test('entrega confirmada: revalida reservas y ambas listas sin repetir Activos r
 })
 
 test('reserva de personal: fallo de detalles no revela claves y el diálogo usa código físico', async () => {
-  const reservation = { id: 'reservation-visual', copyId: loan.copyId, userId: loan.userId, requestedAt: '2099-01-01T00:00:00Z', pickupDeadline: '2099-01-01T01:00:00Z', configurationSnapshot: null, status: 'CONFIRMADA' }
+  const reservation = { id: 'reservation-visual', copyId: loan.copyId, userId: loan.userId, requestedAt: new Date(Date.now() - 60_000).toISOString(), pickupDeadline: new Date(Date.now() + 3_600_000).toISOString(), configurationSnapshot: null, status: 'CONFIRMADA' }
   let copyAvailable = false
   globalThis.fetch = async url => {
     if (url.includes('/reservations?')) return Response.json({ items: [reservation], total: 1, page: 1, limit: 20 })

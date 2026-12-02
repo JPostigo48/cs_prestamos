@@ -22,15 +22,32 @@ export interface Loan {
   reward?: LoanReward | null
   copy?: ClosedCopy | null
   cancelledReservationIds?: string[]
+  staffHistory?: { holderName: string | null; holderCui: string | null; copyCode: string | null; actorName: string | null }
 }
-export async function getResourceHistory(resourceId: string, query: Record<string, string> = {}, signal?: AbortSignal) {
+export async function getResourceHistory(resourceId: string, query: Record<string, string> = {}, signal?: AbortSignal, sessionKey?: string) {
   if (!isStaff(getSession()?.user.role ?? 'USUARIO')) throw new ApiError('Historial restringido al personal.', 403)
   const { page, limit } = pagination(query)
   if (query.status && !['PLANIFICADO', 'ACTIVO', 'FINALIZADO', 'CERRADO_POR_INCIDENCIA'].includes(query.status)) throw new ApiError('Estado inválido.', 400)
-  const params = new URLSearchParams({ page: String(page), limit: String(limit), ...(query.status ? { status: query.status } : {}) })
-  const result = await authenticatedRequest<unknown>('/loans/resource/' + encodeURIComponent(resourceId) + '/history?' + params, { signal })
+  const params = new URLSearchParams({ page: String(page), limit: String(limit), ...(query.status ? { status: query.status } : {}), ...(query.copyId ? { copyId: query.copyId } : {}) })
+  const result = await authenticatedRequest<unknown>('/loans/resource/' + encodeURIComponent(resourceId) + '/history?' + params, { signal, sessionKey })
   const parsed = parsePage<Loan>(result, validLoan, page, limit)
   return { ...parsed, items: parsed.items.map(parseLoan) }
+}
+export interface CopyHistoryEvent {
+  id: string; at: string; copyId: string; copyCode: string | null; action: string
+  before: { status: string | null; condition: string | null }
+  after: { status: string | null; condition: string | null }
+  actorName: string | null; observation: string | null
+}
+export async function getCopyHistory(resourceId: string, query: Record<string, string>, signal?: AbortSignal, sessionKey?: string) {
+  if (!isStaff(getSession()?.user.role ?? 'USUARIO')) throw new ApiError('Historial restringido al personal.', 403)
+  const { page, limit } = pagination(query)
+  const params = new URLSearchParams({ page: String(page), limit: String(limit), ...(query.copyId ? { copyId: query.copyId } : {}) })
+  const result = await authenticatedRequest<unknown>('/loans/resource/' + encodeURIComponent(resourceId) + '/copy-history?' + params, { signal, sessionKey })
+  return parsePage<CopyHistoryEvent>(result, (row): row is CopyHistoryEvent => !!row && typeof row === 'object' &&
+    typeof (row as CopyHistoryEvent).id === 'string' && typeof (row as CopyHistoryEvent).copyId === 'string' &&
+    typeof (row as CopyHistoryEvent).at === 'string' && typeof (row as CopyHistoryEvent).action === 'string' &&
+    !!(row as CopyHistoryEvent).before && !!(row as CopyHistoryEvent).after, page, limit)
 }
 export const getActiveLoans = async (signal?: AbortSignal) =>
   parseLoans(await authenticatedRequest<unknown>('/loans/active', { signal }))

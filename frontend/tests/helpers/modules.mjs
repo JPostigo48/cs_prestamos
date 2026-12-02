@@ -21,6 +21,10 @@ async function moduleUrl(url) {
       : import.meta.resolve(match[1])
     code = code.replace(match[0], 'from ' + JSON.stringify(dependency))
   }
+  for (const match of [...code.matchAll(/import\(['"](\.[^'"]+)['"]\)/g)]) {
+    const dependency = await moduleUrl(new URL(match[1] + (match[1].endsWith('.vue') ? '' : '.ts'), url))
+    code = code.replace(match[0], 'import(' + JSON.stringify(dependency) + ')')
+  }
   const result = 'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
   cache.set(url.href, result)
   return result

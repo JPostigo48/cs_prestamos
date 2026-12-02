@@ -26,12 +26,14 @@ import { UploadLoanEvidenceUseCase } from './application/use-cases/upload-loan-e
 import { SupabaseStorageService } from '../../shared/infrastructure/storage/supabase-storage.service.js';
 import {
   ListReservationsUseCase,
+  ListCopyHistoryUseCase,
   ListResourceHistoryUseCase,
   SaveReturnChecklistUseCase,
 } from './application/use-cases/loan-contracts.use-cases.js';
 
 const useCases = [
   ListReservationsUseCase,
+  ListCopyHistoryUseCase,
   ListResourceHistoryUseCase,
   SaveReturnChecklistUseCase,
   ReturnLoanUseCase,

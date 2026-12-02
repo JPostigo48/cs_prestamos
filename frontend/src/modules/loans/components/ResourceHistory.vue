@@ -7,14 +7,20 @@ import PaginationControls from '../../../shared/components/PaginationControls.vu
 import { dateTime } from '../../../shared/format'
 import { resourceHistoryEntry } from '../operation-presentation'
 import ClosureHistoryNotice from './ClosureHistoryNotice.vue'
+import { useSessionContext } from '../../auth/useSessionContext'
+import type { Copy } from '../../inventory/api/inventory-api'
+import CopyAuditHistory from './CopyAuditHistory.vue'
 
-const props = defineProps<{ resourceId: string }>()
+const props = withDefaults(defineProps<{ resourceId: string; copies?: Copy[] }>(), { copies: () => [] })
+const context = useSessionContext()
 const status = ref<'' | Loan['status']>('')
+const copyId = ref('')
+const showAudit = ref(false)
 const unavailable = 'El historial de este recurso no está disponible temporalmente. Vuelve a intentarlo más tarde.'
 const { remote, result, pagerModel, changePage } = useOperationPage(
-  () => JSON.stringify([props.resourceId, status.value]),
-  (page, signal) => getResourceHistory(props.resourceId, { page: String(page), limit: '20', status: status.value }, signal),
-  { capabilityMessage: unavailable },
+  () => JSON.stringify([props.resourceId, status.value, copyId.value]),
+  (page, signal) => getResourceHistory(props.resourceId, { page: String(page), limit: '20', status: status.value, copyId: copyId.value }, signal, context.key),
+  { capabilityMessage: unavailable }, context,
 )
 const error = computed(() => {
   if (!remote.error.value) return ''
@@ -38,6 +44,9 @@ const unavailableClosures = computed(() => rows.value.filter(({ loan }) => loan.
         <option value="CERRADO_POR_INCIDENCIA">Pérdida o robo · sin devolución</option>
       </select>
     </label>
+    <label class="history-filter">Ejemplar
+      <select v-model="copyId"><option value="">Todos</option><option v-for="copy in copies" :key="copy.id" :value="copy.id">{{ copy.codigoInventario }}</option></select>
+    </label>
     <RemoteState :loading="remote.loading.value" :error="error" @retry="remote.refresh">
       <template v-if="result">
         <p v-if="result.total" class="muted">{{ result.total }} {{ result.total === 1 ? 'préstamo' : 'préstamos' }}</p>
@@ -45,8 +54,13 @@ const unavailableClosures = computed(() => rows.value.filter(({ loan }) => loan.
         <template v-else>
           <ul class="history-rows">
             <li v-for="row in rows" :key="row.loan.id">
-              <strong>{{ row.status }}</strong>
+              <strong><span class="badge">{{ row.status }}</span> · {{ row.loan.staffHistory?.copyCode || 'Código no registrado' }}</strong>
+              <span>Titular: {{ row.loan.staffHistory?.holderName || 'No disponible' }}<template v-if="row.loan.staffHistory?.holderCui"> · CUI {{ row.loan.staffHistory.holderCui }}</template></span>
               <span>{{ row.dateLabel }}: <time :datetime="row.date">{{ dateTime(row.date) }}</time></span>
+              <span>Entrega: <time :datetime="row.loan.startsAt">{{ dateTime(row.loan.startsAt) }}</time> · Fin previsto: <time :datetime="row.loan.endsAt">{{ dateTime(row.loan.endsAt) }}</time></span>
+              <span v-if="row.loan.return">Devolución: <time :datetime="row.loan.return.returnedAt">{{ dateTime(row.loan.return.returnedAt) }}</time><template v-if="row.loan.return.observation"> · {{ row.loan.return.observation }}</template></span>
+              <span v-if="row.loan.closure">Cierre: {{ row.loan.closure.reason }} · <time :datetime="row.loan.closure.effectiveAt">{{ dateTime(row.loan.closure.effectiveAt) }}</time> · Actor: {{ row.loan.staffHistory?.actorName || 'No disponible' }}<template v-if="row.loan.closure.inspection"> · Condición al cierre: {{ row.loan.closure.inspection.condition }}<template v-if="row.loan.closure.inspection.description"> · {{ row.loan.closure.inspection.description }}</template></template></span>
+              <span v-else-if="row.loan.status === 'FINALIZADO' || row.loan.status === 'CERRADO_POR_INCIDENCIA'">Detalle de cierre no registrado o no disponible; no se puede atribuir condición ni reparación.</span>
               <ClosureHistoryNotice v-if="row.loan.closureHistory === 'AVAILABLE'" :loan="row.loan" />
             </li>
           </ul>
@@ -57,6 +71,8 @@ const unavailableClosures = computed(() => rows.value.filter(({ loan }) => loan.
     <div v-if="pagerModel && (pagerModel.page > 1 || pagerModel.next === 'yes')" ref="operationPager">
       <PaginationControls :model="pagerModel" label="Páginas del historial" :busy="remote.loading.value" @page-change="changePage" />
     </div>
+    <button type="button" :aria-expanded="showAudit" @click="showAudit = !showAudit">{{ showAudit ? 'Ocultar cambios auditados' : 'Ver cambios auditados de ejemplares' }}</button>
+    <CopyAuditHistory v-if="showAudit" :resource-id="resourceId" :copy-id="copyId" />
   </section>
 </template>
 <style scoped>

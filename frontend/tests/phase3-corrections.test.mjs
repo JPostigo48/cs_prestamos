@@ -393,8 +393,8 @@ test('I6: enlaces montados y router real conservan filtros al ir y volver en amb
     mounted = mount(Detail, {}, [router])
     try {
       await flush()
-      assert.ok(findAll(mounted.root, n => n.props.class === 'detail-columns').length)
-      assert.ok(findAll(mounted.root, n => n.tag === 'p' && n.props.class?.includes('availability-summary') && text(n).includes('1 ejemplar disponible')).length)
+      assert.ok(findAll(mounted.root, n => String(n.props.class ?? '').split(' ').includes('detail-columns')).length)
+      assert.ok(findAll(mounted.root, n => n.tag === 'p' && n.props.class?.includes('user-availability-count') && text(n).includes('1 ejemplar disponible')).length)
       const back = find(mounted.root, 'a', 'Volver')
       await router.push(back.props.href)
       assert.equal(router.currentRoute.value.path, origin)

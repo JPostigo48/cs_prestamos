@@ -13,6 +13,7 @@ import { Search, Plus, Pencil } from '@lucide/vue'
 import { getSession } from '../../auth/api/auth-api'
 import { inventoryActionAllowed } from '../api/compatibility-contracts'
 import InventoryCompatibilityNotice from '../components/InventoryCompatibilityNotice.vue'
+import InventorySections from '../components/InventorySections.vue'
 import { availabilityLabel, exampleCount, verifiedAvailabilityCount } from '../inventory-presentation'
 
 const route = useRoute()
@@ -126,8 +127,7 @@ const resultsTitle = computed(() => {
 </script>
 <template>
   <section :class="management ? 'inventory-management' : 'public-catalog'">
-  <div v-if="management" class="row inventory-actions">
-    <RouterLink class="manage-categories" to="/app/admin/inventory/categories">Gestionar categorías</RouterLink>
+  <InventorySections v-if="management" active="resources">
     <button
       class="primary"
       :disabled="resources.loading.value || !!resources.error.value || !inventoryActionAllowed(resources.data.value?.compatibility, 'create')"
@@ -135,7 +135,7 @@ const resultsTitle = computed(() => {
     >
       <Plus :size="18" aria-hidden="true" /> <span class="new-article-label">Nuevo recurso</span>
     </button>
-  </div>
+  </InventorySections>
   <form class="panel catalog-filters" role="search" aria-label="Filtrar catálogo" @submit.prevent="submitSearch($event)">
     <label class="catalog-search"
       ><span class="sr-only">Buscar por nombre</span><Search :size="18" aria-hidden="true" />
@@ -233,8 +233,8 @@ const resultsTitle = computed(() => {
   </section>
 </template>
 <style scoped>
-.inventory-actions > .primary { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; padding: 10px 14px; font-size: 13px; font-weight: 700; }
-.inventory-actions > .primary svg { flex-shrink: 0; }
+.inventory-management :deep(.inventory-toolbar > .primary) { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; padding: 10px 14px; font-size: 13px; font-weight: 700; }
+.inventory-management :deep(.inventory-toolbar > .primary svg) { flex-shrink: 0; }
 .results-heading { font-size: 13px; font-weight: 500; margin: 14px 0 8px; }
 .results-heading:focus { outline: 2px solid #2563eb; outline-offset: 2px; }
 .category-loading { font-size: 13px; }
@@ -251,8 +251,6 @@ const resultsTitle = computed(() => {
 .inventory-stock.empty { color: #b91c1c; }
 .inventory-table small { display: block; color: #64748b; font-size: 12px; margin-top: 4px; }
 .inventory-table .inventory-edit { display: inline-flex; align-items: center; gap: 8px; background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; font-size: 12px; font-weight: 700; }
-.inventory-actions { justify-content: flex-end; gap: 8px; margin-bottom: 16px; }
-.manage-categories { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; color: #1e3a5f; text-decoration: none; }
 .catalog-eyebrow { color: #64748b; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
 .catalog-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; box-shadow: 0 1px 2px #0f172a05; }
 .catalog-filters label { font-size: 12px; font-weight: 600; color: #64748b; }
@@ -291,6 +289,6 @@ const resultsTitle = computed(() => {
 @media (max-width: 600px) { .catalog-grid { grid-template-columns: minmax(0, 1fr); } .catalog-filters { padding: 12px; } .catalog-search { flex-basis: 100%; } .catalog-filters label:not(.catalog-search) { flex: 1; min-width: 0; } .catalog-filters select { width: 100%; } .category-filters button { padding: 8px 12px; font-size: 12px; } }
 @media (max-width: 600px) { .public-catalog .catalog-filters { padding: 10px; gap: 8px; } .public-catalog .catalog-grid { gap: 10px; } }
 @media (max-width: 600px) {
-  .inventory-actions > :is(a,button) { flex: 1; justify-content: center; font-size: 12px; }
+  .inventory-management :deep(.inventory-toolbar) > button { flex: 1 1 100%; justify-content: center; font-size: 12px; }
 }
 </style>

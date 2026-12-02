@@ -7,6 +7,7 @@ import type {
 } from './loan-queries.js';
 
 export abstract class LoanRepository {
+  abstract findCopyHistory(resourceId: string, query: { page: number; limit: number; copyId?: string }): Promise<import('./loan-queries.js').Page<import('../entities/copy-history.js').CopyHistoryEvent>>;
   abstract findResourceHistory(
     resourceId: string,
     query: ResourceHistoryQuery,

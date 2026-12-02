@@ -127,13 +127,14 @@ for (const available of [1, 0]) test(`R3: detalle con ${available} disponible y 
   const mounted = mount(component, {}, [router])
   try {
     await flush(); await flush()
-    assert.match(text(mounted.root).replace(/\s+/g, ' '), available ? /1 ejemplar disponible · 2 ejemplares en inventario/ : /0 ejemplares disponibles · 1 ejemplar en inventario/)
+    assert.match(text(mounted.root).replace(/\s+/g, ' '), available ? /1 ejemplar disponible\s+2 ejemplares en inventario/ : /0 ejemplares disponibles\s+1 ejemplar en inventario/)
     const reserve = find(mounted.root, 'button', 'Reservar ejemplar')
     assert.equal(reserve.props.disabled, !available)
     if (available) {
       await event(reserve, 'click')
-      assert.equal(findAll(mounted.root, n => n.tag === 'option' && n.props.value === 'reserved').length, 0)
-      assert.ok(findAll(mounted.root, n => n.tag === 'option' && n.props.value === 'free').length)
+      const dialog = find(mounted.root, 'dialog')
+      assert.equal(findAll(dialog, n => n.tag === 'option' && n.props.value === 'reserved').length, 0)
+      assert.ok(findAll(dialog, n => n.tag === 'option' && n.props.value === 'free').length)
     }
   } finally { mounted.unmount(); await flush() }
 })

@@ -6,6 +6,25 @@ import { inMemoryPrisma } from '../../../../../../test/helpers/in-memory-prisma.
 import * as noShow from '../../integration/reservation-no-show.js';
 
 describe('PrismaReservationRepository', () => {
+  it('rechaza nuevas reservas y entregas de un titular bloqueado sin cancelar reservas existentes', async () => {
+    const db = inMemoryPrisma({
+      usuarios: [{ id: 'user', tipoUsuario: 'DOCENTE', vinculacionVigente: true, confianza: '75.00' }],
+      auditorias_usuario: [{ id: 'audit', usuarioId: 'user', accion: 'BLOQUEO_INSTITUCIONAL_APLICADO',
+        fecha: null, datosNuevos: JSON.stringify({ blocked: true, reason: 'MATRICULA', justification: 'Sin matrícula', actor: { accountId: 'admin', userId: 'admin' }, startedAt: '2026-11-01T00:00:00.000Z', changedAt: '2026-11-01T00:00:00.000Z' }) }],
+      reservas: [{ id: 'reservation', usuarioId: 'user', ejemplarId: 'copy', estado: 'CONFIRMADA', fechaLimiteRecogida: null, duracionPrestamoHoras: 8 }],
+      ejemplares: [{ id: 'copy', recursoId: 'resource', estado: 'RESERVADO', habilitado: true, condicionFisica: 'APTO' }],
+      recursos: [{ id: 'resource', categoriaId: 'category', activo: true }],
+      categorias_recurso: [{ id: 'category', activo: true }],
+    });
+    db.rows('auditorias_usuario')[0].fecha = Temporal.Instant.from('2026-11-01T00:00:00Z');
+    db.rows('reservas')[0].fechaLimiteRecogida = Temporal.Instant.from('2035-01-01T00:00:00Z');
+    const repo = new PrismaReservationRepository(db as any);
+    await expect(repo.create({ userId: 'user', copyId: 'copy', enforceSingleOpenOperation: false,
+      requestedAt: new Date(), loanDurationHours: 8 })).rejects.toThrow(ConflictException);
+    await expect(repo.pickup('reservation', new Date())).rejects.toThrow(ConflictException);
+    expect(db.rows('reservas')[0].estado).toBe('CONFIRMADA');
+    expect(db.rows('prestamos')).toHaveLength(0);
+  });
   it.each([true, false])(
     'rejects inactive users even when single-operation enforcement is %s',
     async (enforceSingleOpenOperation) => {

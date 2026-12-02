@@ -21,6 +21,7 @@ import { PrismaInventoryRepository } from '../src/modules/inventory/infrastructu
 import { InventoryService } from '../src/modules/inventory/application/use-cases/inventory.service.js';
 import {
   ListReservationsUseCase,
+  ListCopyHistoryUseCase,
   ListResourceHistoryUseCase,
   SaveReturnChecklistUseCase,
 } from '../src/modules/loans/application/use-cases/loan-contracts.use-cases.js';
@@ -225,6 +226,7 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
       UploadLoanEvidenceUseCase,
       ListReservationsUseCase,
       ListResourceHistoryUseCase,
+      ListCopyHistoryUseCase,
       SaveReturnChecklistUseCase,
     ];
     Reflect.defineMetadata('design:paramtypes', cases, LoansController);
@@ -253,6 +255,7 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
       {},
       new ListReservationsUseCase(reservations),
       new ListResourceHistoryUseCase(loans),
+      new ListCopyHistoryUseCase(loans),
       new SaveReturnChecklistUseCase(loans),
     ];
     const module = await Test.createTestingModule({

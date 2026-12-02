@@ -31,6 +31,8 @@ export interface LoanReturn {
 }
 
 export interface Loan {
+  /** Solo en la ruta protegida de historial; nunca en detalle público ni historial personal. */
+  staffHistory?: { holderName: string | null; holderCui: string | null; copyCode: string | null; actorName: string | null };
   /** Unavailable history is not evidence that this loan has no closure. */
   closureHistory?: 'AVAILABLE' | 'UNAVAILABLE';
   closure?: ClosureProjection['closure'];

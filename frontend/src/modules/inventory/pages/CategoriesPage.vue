@@ -11,6 +11,7 @@ import StatusBadge from '../../../shared/components/StatusBadge.vue'
 import CategoryEditorDialog from '../components/CategoryEditorDialog.vue'
 import CategoryDeleteDialog from '../components/CategoryDeleteDialog.vue'
 import CategoryIcon from '../components/CategoryIcon.vue'
+import InventorySections from '../components/InventorySections.vue'
 
 const categories = useRemote(getCategories)
 const compatibility = useRemote(getInventoryCompatibility)
@@ -42,7 +43,7 @@ async function consult(category: Category) {
 }
 </script>
 <template>
-  <div class="row category-toolbar"><button class="primary" :disabled="busy || compatibility.loading.value || !!compatibility.error.value || !inventoryActionAllowed(compatibility.data.value, 'create')" @click="edit(null)">Nueva categoría</button></div>
+  <InventorySections active="categories"><button class="primary" :disabled="busy || compatibility.loading.value || !!compatibility.error.value || !inventoryActionAllowed(compatibility.data.value, 'create')" @click="edit(null)">Nueva categoría</button></InventorySections>
   <RemoteState :loading="compatibility.loading.value" :error="compatibility.error.value" @retry="compatibility.refresh"><InventoryCompatibilityNotice :compatibility="compatibility.data.value" management /></RemoteState>
   <p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
   <RemoteState :loading="categories.loading.value" :error="categories.error.value" @retry="categories.refresh">
@@ -65,7 +66,6 @@ async function consult(category: Category) {
   <CategoryDeleteDialog v-if="deleting" :category="deleting" @close="deleting = null" @changed="categories.refresh" />
 </template>
 <style scoped>
-.category-toolbar { justify-content: flex-end; margin-bottom: 16px; }
 .category-list { display: grid; gap: 10px; }
 .category-item { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; gap: 12px 16px; margin: 0; padding: 14px 16px; }
 .category-name { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }

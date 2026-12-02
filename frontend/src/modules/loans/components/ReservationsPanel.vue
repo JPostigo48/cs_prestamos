@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useSessionContext } from '../../auth/useSessionContext'
 import { isStaff } from '../../auth/access-policy'
 import {
@@ -20,8 +20,9 @@ import { dateTime } from '../../../shared/format'
 import { ApiError } from '../../../shared/api/client'
 import { RECENT_READ_MS } from '../../../shared/composables/useRemote'
 import { inventoryActionAllowed, inventoryCompatibilityMessage } from '../../inventory/api/compatibility-contracts'
+import { pickupWindow, usePickupClock } from '../reservation-pickup-window'
 const props = defineProps<{ staff?: boolean }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; total: [value: number | null] }>()
 const context = useSessionContext()
 const { active: sessionActive, isCurrent: sameSession } = context
 const session = context.session!
@@ -34,20 +35,34 @@ const { remote, result, pagerModel, changePage } = useOperationPage(
   context,
 )
 const loadError = computed(() => operationMessage(remote.error.value, 'No pudimos consultar las reservas. Vuelve a intentarlo.'))
+watch([result, remote.error], ([page, failure]) => {
+  if (props.staff && sameSession()) emit('total', failure ? null : page?.total ?? null)
+}, { immediate: true })
+const { now, recalculate } = usePickupClock(() => props.staff && sessionActive.value ? result.value?.items ?? null : null)
+const canPickup = (item: Reservation) => pickupWindow(item, now.value) && inventoryActionAllowed(copies.value[item.copyId]?.compatibility, 'release')
+let staffAway = false
+function markStaffAway() { staffAway = true }
+function refreshStaffOnReturn() {
+  recalculate()
+  if (!props.staff || !staffAway || document.hidden || !sameSession()) return
+  staffAway = false
+  if (!remote.loading.value && !sending.value) void refreshReservations()
+}
 const pollMs = 60_000
 let timer: ReturnType<typeof setInterval> | undefined
 let nextPollAt = 0
-const canRefresh = () => remote.data.value && !remote.loading.value && !sending.value && !selected.value && sameSession()
+const canRefresh = () => remote.data.value && !remote.loading.value && !sending.value && sameSession()
 function startPolling() {
   if (timer !== undefined) clearInterval(timer)
   nextPollAt = Date.now() + pollMs
   timer = setInterval(() => {
     nextPollAt = Date.now() + pollMs
-    if (canRefresh()) void remote.refresh()
+    if (canRefresh() && !selected.value) void refreshReservations()
   }, pollMs)
 }
 function refreshOnFocus() {
   if (document.hidden || !canRefresh()) return
+  if (selected.value) { void refreshReservations(); return }
   const now = Date.now()
   const items = result.value?.items ?? []
   const deadlines = items.filter(item => item.status === 'CONFIRMADA').map(item => Date.parse(item.pickupDeadline))
@@ -61,7 +76,7 @@ function refreshOnFocus() {
   // Conserva el tick original si puede comprobar un vencimiento que el foco aún no ve.
   if (nextPollAt > now && nextPollAt - now < RECENT_READ_MS && !deadlines.some(deadline => deadline >= now && deadline <= nextPollAt))
     startPolling()
-  void remote.refresh()
+  void refreshReservations()
 }
 onMounted(() => {
   // La vista del operador se monta al abrir su pestaña y se revalida al volver;
@@ -70,9 +85,17 @@ onMounted(() => {
     window.addEventListener('focus', refreshOnFocus)
     startPolling()
   }
+  if (props.staff && sameSession()) {
+    window.addEventListener('blur', markStaffAway)
+    window.addEventListener('focus', refreshStaffOnReturn)
+    document.addEventListener('visibilitychange', refreshStaffOnReturn)
+  }
 })
 context.signal.addEventListener('abort', () => {
   window.removeEventListener('focus', refreshOnFocus)
+  window.removeEventListener('blur', markStaffAway)
+  window.removeEventListener('focus', refreshStaffOnReturn)
+  document.removeEventListener('visibilitychange', refreshStaffOnReturn)
   if (timer !== undefined) clearInterval(timer)
 }, { once: true })
 const copies = useCopyDetails(() => result.value?.items ?? null, { revalidateOnChange: true, context })
@@ -82,17 +105,35 @@ const selected = ref<Reservation | null>(null),
   sending = ref(false),
   error = ref(''),
   notice = ref(''),
-  uncertain = ref(false)
+  uncertain = ref(false),
+  selectionValid = ref(true)
+const currentSelection = computed(() => result.value?.items.find(row => row.id === selected.value?.id))
+const canConfirmSelected = computed(() => !!selected.value && selectionValid.value && !remote.error.value &&
+  !!currentSelection.value && currentSelection.value.status === 'CONFIRMADA' &&
+  (props.staff ? canPickup(currentSelection.value) : inventoryActionAllowed(copies.value[currentSelection.value.copyId]?.compatibility, 'release')))
+async function refreshReservations() {
+  if (selected.value) selectionValid.value = false
+  await remote.refresh()
+  if (!sameSession() || !selected.value || remote.error.value) return
+  const current = currentSelection.value
+  if (current) selected.value = current
+  selectionValid.value = true
+}
 function select(item: Reservation) {
   if (props.staff && !isStaff(session.user.role)) return
+  recalculate()
+  if (props.staff && !canPickup(item)) return
   selected.value = item
+  selectionValid.value = true
   reason.value = ''
   error.value = ''
   uncertain.value = false
 }
 async function confirm() {
   const item = selected.value
-  if (!item || sending.value || uncertain.value || !sameSession()) return
+  if (!item || sending.value || uncertain.value || !sameSession() || !canConfirmSelected.value) return
+  recalculate()
+  if (props.staff && !canPickup(currentSelection.value!)) return
   if (!inventoryActionAllowed(copies.value[item.copyId]?.compatibility, 'release')) return
   if (props.staff && !isStaff(session.user.role)) return
   sending.value = true
@@ -112,6 +153,7 @@ async function confirm() {
     if (!sameSession()) return
     error.value = operationError(cause)
     uncertain.value = cause instanceof ApiError && (cause.status === 0 || cause.status >= 500)
+    if (cause instanceof ApiError && cause.status === 409) await refreshReservations()
   } finally {
     sending.value = false
   }
@@ -137,13 +179,17 @@ async function confirm() {
             <StatusBadge :tone="item.status === 'CONFIRMADA' ? 'info' : 'neutral'">{{ reservationStatusLabel[item.status] }}</StatusBadge>
             <p v-if="item.status === 'VENCIDA'" class="muted">La reserva venció y conserva su historial. <RouterLink to="/app/personal">Consultar mi historial de sanciones</RouterLink>.</p>
             <p v-if="staff" class="reservation-resource"><RouterLink v-if="copies[item.copyId]" :to="'/app/catalog/' + copies[item.copyId]!.recurso.id">{{ copies[item.copyId]!.recurso.nombre }}</RouterLink><span v-else>Reserva de recurso</span></p>
+            <p v-if="staff" class="muted">Categoría: {{ item.categoryName || 'No disponible' }}</p>
             <p class="muted">{{ copies[item.copyId]?.codigoInventario ? 'Ejemplar ' + copies[item.copyId]!.codigoInventario : 'Datos del ejemplar no disponibles' }}</p>
+            <p v-if="staff && item.institutionalBlocked" role="status">El titular tiene un bloqueo institucional vigente.</p>
+            <p v-if="staff && item.status === 'CONFIRMADA' && now < Date.parse(item.requestedAt)" role="status">Disponible desde {{ dateTime(item.requestedAt) }} (Lima).</p>
+            <p v-if="staff && item.status === 'CONFIRMADA' && now > Date.parse(item.pickupDeadline)" role="status">La ventana de recogida venció. Actualiza el listado.</p>
             <p v-if="item.status === 'CONFIRMADA' && inventoryCompatibilityMessage(copies[item.copyId]?.compatibility)" role="status">{{ inventoryCompatibilityMessage(copies[item.copyId]?.compatibility) }}</p>
             <dl class="reservation-dates"><div><dt>Hora de recogida</dt><dd>{{ dateTime(item.requestedAt) }}</dd></div><div><dt>Límite de recogida</dt><dd>{{ dateTime(item.pickupDeadline) }}</dd></div></dl>
             <button
               :class="{ primary: staff }"
               v-if="item.status === 'CONFIRMADA' && (staff || item.userId === session.user.id)"
-              :disabled="!inventoryActionAllowed(copies[item.copyId]?.compatibility, 'release')"
+              :disabled="staff ? !canPickup(item) : !inventoryActionAllowed(copies[item.copyId]?.compatibility, 'release')"
               @click="select(item)"
             >
               {{ staff ? 'Confirmar entrega' : 'Cancelar mi reserva' }}
@@ -159,7 +205,7 @@ async function confirm() {
   </section>
   <ModalDialog
     v-if="sessionActive && selected"
-    :title="staff ? 'Confirmar recogida' : 'Cancelar reserva propia'"
+    :title="staff ? 'Confirmar entrega' : 'Cancelar reserva propia'"
      :subtitle="copies[selected.copyId]?.recurso.nombre || 'Datos del recurso no disponibles'"
     compact
     :busy="sending"
@@ -168,13 +214,14 @@ async function confirm() {
        <p>{{ copies[selected.copyId]?.codigoInventario ? 'Ejemplar ' + copies[selected.copyId]!.codigoInventario : 'Datos del ejemplar no disponibles' }}</p>
       <label v-if="!staff">Motivo opcional<textarea v-model="reason" maxlength="500" /></label>
       <p v-else>Verifica la identidad del titular antes de entregar el ejemplar.</p>
+       <p v-if="staff && !canConfirmSelected" role="status">{{ selected.institutionalBlocked ? 'El titular tiene un bloqueo institucional vigente.' : now < Date.parse(selected.requestedAt) ? 'Disponible desde ' + dateTime(selected.requestedAt) + ' (Lima).' : 'La entrega ya no está disponible. Actualiza el listado.' }}</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <p v-if="uncertain" class="error">
          Resultado incierto. Consulta reservas y préstamos antes de repetir la operación.
       </p>
       <div class="row">
         <button type="button" :disabled="sending" @click="selected = null">Cerrar</button
-        ><button class="primary" :disabled="sending || uncertain || !inventoryActionAllowed(copies[selected.copyId]?.compatibility, 'release')">{{ sending ? 'Procesando…' : 'Confirmar' }}</button>
+         ><button class="primary" :disabled="sending || uncertain || !canConfirmSelected">{{ sending ? 'Procesando…' : staff ? 'Confirmar entrega' : 'Confirmar' }}</button>
       </div>
     </form></ModalDialog
   >

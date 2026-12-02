@@ -20,4 +20,7 @@ export interface Reservation {
   cancellationReason: string | null;
   loanId: string | null;
   configurationSnapshot?: CopyLoanSnapshot | null;
+  /** Proyección del listado operativo; ausente en respuestas personales y mutaciones. */
+  categoryName?: string | null;
+  institutionalBlocked?: boolean;
 }

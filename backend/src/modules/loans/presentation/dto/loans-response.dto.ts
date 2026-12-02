@@ -77,7 +77,16 @@ export class LoanReturnResponseDto {
   @ApiProperty({ type: String, nullable: true }) observation!: string | null;
 }
 
+export class StaffLoanHistoryResponseDto {
+  @ApiProperty({ type: String, nullable: true }) holderName!: string | null;
+  @ApiProperty({ type: String, nullable: true }) holderCui!: string | null;
+  @ApiProperty({ type: String, nullable: true }) copyCode!: string | null;
+  @ApiProperty({ type: String, nullable: true }) actorName!: string | null;
+}
+
 export class LoanResponseDto {
+  @ApiPropertyOptional({ type: StaffLoanHistoryResponseDto, description: 'Solo historial de recurso para personal; null si no consta.' })
+  staffHistory?: Loan['staffHistory'];
   @ApiPropertyOptional({
     type: String,
     enum: ['AVAILABLE', 'UNAVAILABLE'],
@@ -104,6 +113,10 @@ export class LoanResponseDto {
 }
 
 export class ReservationResponseDto {
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Nombre de categoría de la proyección operativa. null si no se puede resolver; ausente fuera del listado de personal.' })
+  categoryName?: string | null;
+  @ApiPropertyOptional({ type: Boolean, description: 'Estado institucional conocido al consultar la página por personal; se revalida bajo lock al entregar.' })
+  institutionalBlocked?: boolean;
   @ApiProperty({ type: CopyLoanSnapshotDto, nullable: true })
   configurationSnapshot!: CopyLoanSnapshotDto | null;
   @ApiProperty({ type: String, format: 'uuid' }) id!: string;
@@ -125,6 +138,28 @@ export class ReservationResponseDto {
 
 export class LoanHistoryPageResponseDto {
   @ApiProperty({ type: [LoanResponseDto] }) items!: LoanResponseDto[];
+  @ApiProperty({ type: 'integer', minimum: 0 }) total!: number;
+  @ApiProperty({ type: 'integer', minimum: 1 }) page!: number;
+  @ApiProperty({ type: 'integer', minimum: 1, maximum: 100 }) limit!: number;
+}
+
+export class CopyTransitionStateResponseDto {
+  @ApiProperty({ type: String, nullable: true }) status!: string | null;
+  @ApiProperty({ type: String, nullable: true }) condition!: string | null;
+}
+export class CopyHistoryEventResponseDto {
+  @ApiProperty({ type: String, format: 'uuid' }) id!: string;
+  @ApiProperty({ type: String, format: 'date-time' }) at!: string;
+  @ApiProperty({ type: String, format: 'uuid' }) copyId!: string;
+  @ApiProperty({ type: String, nullable: true }) copyCode!: string | null;
+  @ApiProperty({ type: String }) action!: string;
+  @ApiProperty({ type: CopyTransitionStateResponseDto }) before!: CopyTransitionStateResponseDto;
+  @ApiProperty({ type: CopyTransitionStateResponseDto }) after!: CopyTransitionStateResponseDto;
+  @ApiProperty({ type: String, nullable: true }) actorName!: string | null;
+  @ApiProperty({ type: String, nullable: true }) observation!: string | null;
+}
+export class CopyHistoryPageResponseDto {
+  @ApiProperty({ type: [CopyHistoryEventResponseDto] }) items!: CopyHistoryEventResponseDto[];
   @ApiProperty({ type: 'integer', minimum: 0 }) total!: number;
   @ApiProperty({ type: 'integer', minimum: 1 }) page!: number;
   @ApiProperty({ type: 'integer', minimum: 1, maximum: 100 }) limit!: number;

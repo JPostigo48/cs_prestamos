@@ -9,7 +9,7 @@ const History = await loadComponent('modules/loans/pages/MyHistoryPage')
 const Panel = await loadComponent('modules/loans/components/ReservationsPanel')
 const Operations = await loadComponent('modules/loans/pages/LoanOperationsPage')
 
-async function start(t, component, { deadline = 90_000, role = 'USUARIO', waitForLoans, waitForWrite, failWrite, failLoans } = {}) {
+async function start(t, component, { deadline = 90_000, role = 'USUARIO', waitForLoans, waitForWrite, waitForRefresh, failWrite, failLoans } = {}) {
   const now = Date.now()
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now })
   testEnvironment()
@@ -20,16 +20,17 @@ async function start(t, component, { deadline = 90_000, role = 'USUARIO', waitFo
     requestedAt: new Date(now - 100).toISOString(), pickupDeadline: new Date(now + deadline).toISOString(), configurationSnapshot: null }
   const loan = { id: 'loan-fixture', userId: owner, copyId, status: 'ACTIVO', startsAt: reservation.requestedAt,
     endsAt: new Date(now + 120_000).toISOString(), configurationSnapshot: null, returnChecklist: null }
-  let status = 'CONFIRMADA', pickedUp = false
+  let status = 'CONFIRMADA', pickedUp = false, blocked = false, total = null, reads = 0
   const calls = []
   globalThis.fetch = async (url, options = {}) => {
     const { pathname, searchParams } = new URL(url, 'http://localhost')
     const path = pathname.replace(/^\/api/, '').replace(`/loans/user/${owner}/history`, '/history')
     calls.push({ method: options.method ?? 'GET', path, params: Object.fromEntries(searchParams), signal: options.signal })
     if (path === '/loans/reservations') {
+      if (++reads > 1) await waitForRefresh?.promise
       if (status === 'CONFIRMADA' && Date.now() > Date.parse(reservation.pickupDeadline)) status = 'VENCIDA'
-      const items = searchParams.has('status') && searchParams.get('status') !== status ? [] : [{ ...reservation, status }]
-      return Response.json({ items, total: items.length, page: Number(searchParams.get('page')), limit: Number(searchParams.get('limit')) })
+      const items = searchParams.has('status') && searchParams.get('status') !== status ? [] : [{ ...reservation, status, ...(role !== 'USUARIO' ? { institutionalBlocked: blocked } : {}) }]
+      return Response.json({ items, total: total ?? items.length, page: Number(searchParams.get('page')), limit: Number(searchParams.get('limit')) })
     }
     if (path === '/history') {
       await waitForLoans?.promise
@@ -52,7 +53,8 @@ async function start(t, component, { deadline = 90_000, role = 'USUARIO', waitFo
   const app = mount(component)
   t.after(() => app.unmount())
   await flush()
-  return { root: app.root, calls, owner, identity }
+  return { root: app.root, calls, owner, identity, setStatus: value => { status = value },
+    setBlocked: value => { blocked = value }, setTotal: value => { total = value } }
 }
 
 const trace = calls => calls.map(c => `${c.method} ${c.path}`)
@@ -150,4 +152,45 @@ test('v0.2.5 operador: recoger, validar la cola y abrir Activos recién actualiz
     assert.deepEqual(trace(calls).filter(call => [active, overdue, list, pickup].includes(call)), [active, overdue, list, pickup, active, overdue, list])
     assert.ok(calls.filter(c => c.path === '/loans/reservations').every(c => c.params.status === 'CONFIRMADA' && !c.params.userId))
   } finally { waitForWrite.resolve() }
+})
+
+test('v0.2.6 foco con modal: revalida total 25→24 y deshabilita cancelación vencida sin DELETE', async t => {
+  const { root, calls, setTotal, setStatus } = await start(t, Panel)
+  // El panel personal permite verificar el contador y la selección con la misma fila.
+  setTotal(25)
+  await event(find(root, 'button', 'Cancelar mi reserva'), 'click')
+  setTotal(24)
+  await tick(t, 6_000)
+  await focus()
+  assert.match(text(root), /24 reservas/)
+  assert.ok(find(root, 'dialog'))
+  assert.deepEqual(trace(calls).filter(c => c === list), [list, list])
+  // Cambio de estado del servidor durante el modal.
+  setStatus('VENCIDA')
+  await tick(t, 6_000)
+  await focus()
+  assert.equal(find(find(root, 'dialog'), 'button', 'Confirmar').props.disabled, true)
+  await event(find(find(root, 'dialog'), 'form'), 'submit')
+  assert.equal(calls.some(c => c.method === 'DELETE'), false)
+})
+
+test('v0.2.6 409: no reintenta POST antes de revalidar fila bloqueada', async t => {
+  const waitForRefresh = Promise.withResolvers()
+  const { root, calls, setBlocked } = await start(t, Operations, { role: 'OPERADOR', failWrite: true, waitForRefresh })
+  try {
+    await event(find(root, 'button', 'Entregas de reservas'), 'click')
+    await event(find(root, 'button', 'Confirmar entrega'), 'click')
+    setBlocked(true)
+    const submit = event(find(find(root, 'dialog'), 'form'), 'submit')
+    await flush()
+    assert.equal(find(find(root, 'dialog'), 'button', 'Procesando…').props.disabled, true)
+    await event(find(find(root, 'dialog'), 'form'), 'submit')
+    assert.equal(calls.filter(c => c.method === 'POST').length, 1)
+    waitForRefresh.resolve()
+    await submit
+    await flush()
+    assert.match(text(find(root, 'dialog')), /bloqueo institucional vigente/)
+    await event(find(find(root, 'dialog'), 'form'), 'submit')
+    assert.equal(calls.filter(c => c.method === 'POST').length, 1)
+  } finally { waitForRefresh.resolve() }
 })

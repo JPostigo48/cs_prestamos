@@ -161,11 +161,11 @@ function closeReservation() {
     <RemoteState :loading="resource.loading.value" :error="resource.error.value" @retry="resource.refresh" />
   </template>
   <template v-else>
-    <header v-if="userDetail" class="resource-heading resource-user-heading">
-      <RouterLink class="back-link user-back-link user-back-icon" :to="catalogDestination(route.query, false)" aria-label="Volver al catálogo"
+    <header class="resource-heading resource-user-heading">
+      <RouterLink class="back-link user-back-link user-back-icon" :to="catalogDestination(route.query, route.query.origin === 'management' && session.user.role === 'ADMINISTRADOR')" :aria-label="route.query.origin === 'management' && session.user.role === 'ADMINISTRADOR' ? 'Volver al inventario' : 'Volver al catálogo'"
         @keydown.esc="backHintDismissed = true" @blur="backHintDismissed = false" @pointerleave="backHintDismissed = false">
         <ArrowLeft :size="20" aria-hidden="true" />
-        <span v-if="!backHintDismissed" class="user-back-hint" aria-hidden="true">Volver al catálogo</span>
+        <span v-if="!backHintDismissed" class="user-back-hint" aria-hidden="true">{{ route.query.origin === 'management' && session.user.role === 'ADMINISTRADOR' ? 'Volver al inventario' : 'Volver al catálogo' }}</span>
       </RouterLink>
       <div class="user-heading-copy">
         <h1>{{ detail.nombre }}</h1>
@@ -178,15 +178,11 @@ function closeReservation() {
         </div>
       </div>
     </header>
-    <header v-else class="resource-heading">
-      <h1>{{ detail.nombre }}</h1>
-      <span class="resource-category">{{ detail.categoria?.nombre || 'Categoría no disponible' }}</span>
-    </header>
-    <div class="detail-columns" :class="{ 'user-columns': userDetail }">
-      <section class="panel detail-panel availability-panel" :class="{ 'user-availability': userDetail }" aria-labelledby="availability-title">
-        <h2 id="availability-title">{{ userDetail ? 'Disponibilidad' : 'Disponibilidad actual' }}</h2>
+    <div class="detail-columns user-columns">
+      <section class="panel detail-panel availability-panel user-availability" aria-labelledby="availability-title">
+        <h2 id="availability-title">Disponibilidad</h2>
         <RemoteState :loading="resource.loading.value" :error="resource.error.value" @retry="resource.refresh">
-          <template v-if="userDetail && currentResource">
+          <template v-if="currentResource">
             <p v-if="circulationClosed" class="user-availability-status">No disponible para reservar</p>
             <p v-else-if="verifiedCount === null" class="user-availability-status">{{ availabilityLabel(verifiedCount) }}</p>
             <p v-else class="user-availability-count" :class="{ positive: verifiedCount > 0 }">
@@ -197,9 +193,6 @@ function closeReservation() {
             <meter v-if="!circulationClosed && verifiedCount !== null && currentResource.totalCopies !== null && currentResource.totalCopies > 0 && verifiedCount <= currentResource.totalCopies"
               class="user-availability-meter" :max="currentResource.totalCopies" :value="verifiedCount" aria-label="Ejemplares disponibles respecto al total en inventario" />
           </template>
-          <p v-else-if="resource.data.value" class="availability-summary" :class="{ positive: (verifiedCount ?? 0) > 0 }">
-            {{ availabilityLabel(verifiedCount) }}<span v-if="verifiedCount !== null && detail.totalCopies !== null" class="muted"> · {{ exampleCount(detail.totalCopies) }} en inventario</span>
-          </p>
         </RemoteState>
         <button class="primary" :disabled="!canReserve" :aria-describedby="reservationBlockedMessage ? 'reservation-blocked-status' : undefined" @click="openReservation">Reservar ejemplar</button>
         <p v-if="reservationBlockedMessage" id="reservation-blocked-status" class="reservation-reason" role="status">
@@ -207,7 +200,7 @@ function closeReservation() {
             ? 'Este recurso está inactivo y no admite reservas.' : reservationBlockedMessage }}
         </p>
         <button v-if="currentOperation.error.value && !resource.error.value && !copies.error.value" type="button" @click="currentOperation.refresh">Reintentar consulta de reservas y préstamos</button>
-        <div v-if="userDetail && currentResource?.registeredStock" class="user-stock">
+        <div v-if="currentResource?.registeredStock" class="user-stock">
           <div class="user-stock-heading">
             <h3>Estado del inventario</h3>
             <details class="user-stock-help">
@@ -223,29 +216,27 @@ function closeReservation() {
           </dl>
           <p v-if="verifiedCount === null" class="muted">El inventario no confirma cuántos ejemplares se pueden reservar.</p>
         </div>
-        <p v-else-if="userDetail && currentResource && verifiedCount === null && currentResource.totalCopies !== null" class="muted">El total en inventario no indica cuántos ejemplares se pueden reservar.</p>
+        <p v-else-if="currentResource && verifiedCount === null && currentResource.totalCopies !== null" class="muted">El total en inventario no indica cuántos ejemplares se pueden reservar.</p>
       </section>
-      <div class="resource-content" :class="{ 'user-content': userDetail }">
-        <section class="panel detail-panel resource-facts" :class="{ 'user-facts': userDetail }" aria-labelledby="description-title">
+      <div class="resource-content user-content">
+        <section class="panel detail-panel resource-facts user-facts" aria-labelledby="description-title">
           <h2 id="description-title">Descripción</h2>
-          <p :class="{ 'resource-description': userDetail }">{{ detail.descripcion || 'Sin descripción registrada.' }}</p>
-          <p v-if="!userDetail && detail.categoria" class="muted"><strong>Duración máxima:</strong> {{ durationLabel({ ...detail.categoria, tiempoMaximoPrestamoHoras: detail.loanPolicy.effectiveDurationHours }) }}<span v-if="detail.loanPolicy.source === 'RESOURCE'"> para este recurso</span></p>
+          <p class="resource-description">{{ detail.descripcion || 'Sin descripción registrada.' }}</p>
           <div class="accessories">
             <h3>Partes y accesorios</h3>
             <RemoteState :loading="accessories.loading.value" :error="accessories.error.value" @retry="accessories.refresh">
               <ul v-if="accessories.data.value?.items.length" class="accessory-list"><li v-for="part in accessories.data.value.items" :key="part.id">{{ part.nombre }}</li></ul>
-              <p v-else class="muted">{{ userDetail ? accessories.data.value ? 'No incluye partes ni accesorios.' : 'Partes y accesorios sin verificar.' : 'No hay accesorios registrados.' }}</p>
+              <p v-else class="muted">{{ accessories.data.value ? 'No incluye partes ni accesorios.' : 'Partes y accesorios sin verificar.' }}</p>
             </RemoteState>
           </div>
         </section>
-        <section class="panel detail-panel copy-panel" :class="{ 'user-copies': userDetail }" aria-labelledby="copies-title">
+        <section class="panel detail-panel copy-panel user-copies" aria-labelledby="copies-title">
           <h2 id="copies-title">Ejemplares</h2>
-          <p v-if="!userDetail && verifiedCount === null && resource.data.value && resource.data.value.totalCopies !== null" class="muted">{{ exampleCount(resource.data.value.totalCopies) }} en inventario. Esta cifra no indica cuántos se pueden prestar.</p>
           <p v-if="staff && resource.data.value?.registeredStock" class="muted">{{ stockBreakdown(resource.data.value.registeredStock) }}. Un ejemplar libre registrado no siempre se puede prestar.</p>
           <RemoteState :loading="copies.loading.value" :error="copies.error.value" @retry="copies.refresh">
             <ul v-if="copies.data.value?.length" class="copy-list">
               <li v-for="copy in copies.data.value" :key="copy.id">
-                <div class="copy-heading"><strong>{{ copy.codigoInventario }}</strong><span class="badge">{{ userDetail && copy.estado === 'DISPONIBLE' ? 'Libre' : copyStatus(copy) }}</span></div>
+                <div class="copy-heading"><strong>{{ copy.codigoInventario }}</strong><span class="badge">{{ copy.estado === 'DISPONIBLE' ? 'Libre' : copyStatus(copy) }}</span></div>
                 <p class="muted">Condición: {{ copyCondition(copy) }}<span v-if="copy.habilitado !== true"> · {{ copy.habilitado === false ? 'Deshabilitado' : 'Habilitación sin verificar' }}</span></p>
               </li>
             </ul>
@@ -255,7 +246,7 @@ function closeReservation() {
       </div>
     </div>
     <div v-if="staff" class="resource-history-slot">
-      <ResourceHistory :key="id + '-history'" :resource-id="id" />
+      <ResourceHistory :key="id + '-history'" :resource-id="id" :copies="copies.data.value ?? []" />
     </div>
     <ReservationDialog
       v-if="reserving"

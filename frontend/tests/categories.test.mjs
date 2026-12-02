@@ -281,10 +281,15 @@ for (const management of [false, true]) test(`filtros ${management ? 'inventario
   try {
     await flush()
     if (management) {
+      const toolbar = findAll(app.root, n => n.props.class === 'inventory-toolbar')[0]
+      assert.ok(toolbar)
+      assert.equal(findAll(toolbar, n => n.tag === 'button' && text(n).includes('Nuevo recurso')).length, 1)
+      assert.equal(findAll(toolbar, n => n.props['aria-label'] === 'Secciones de inventario').length, 1)
       const nav = findAll(app.root, n => n.props['aria-label'] === 'Categorías del catálogo')[0]
       assert.equal(findAll(nav, n => n.tag === 'a').length, 0)
       await event(find(nav, 'button', 'Laboratorio'), 'click')
     } else {
+      assert.equal(findAll(app.root, n => n.props.class === 'inventory-toolbar').length, 0)
       const categorySelect = findAll(app.root, n => n.tag === 'select')[0]
       categorySelect.value = category.id
       await event(categorySelect, 'change')
@@ -292,7 +297,8 @@ for (const management of [false, true]) test(`filtros ${management ? 'inventario
     await flush()
     assert.equal(router.currentRoute.value.path, path)
     assert.equal(router.currentRoute.value.query.categoryId, category.id)
-    assert.equal(findAll(app.root, n => n.tag === 'a' && text(n) === 'Gestionar categorías').length, management ? 1 : 0)
+    assert.equal(findAll(app.root, n => n.tag === 'a' && text(n) === 'Gestionar categorías').length, 0)
+    assert.equal(findAll(app.root, n => n.tag === 'a' && text(n) === 'Categorías' && n.props.href === '/app/admin/inventory/categories').length, management ? 1 : 0)
     assert.equal(calls[0], '/api/inventory/categories' + (management ? '' : '?active=true'))
   } finally { app.unmount() }
 })

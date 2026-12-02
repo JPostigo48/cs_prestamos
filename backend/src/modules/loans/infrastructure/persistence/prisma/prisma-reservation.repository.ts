@@ -13,6 +13,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Temporal } from 'temporal-polyfill/full';
+import { param } from '@prisma/orm-postgres/relational-core/expression';
 import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
 import {
   instantToDate,
@@ -44,6 +45,7 @@ import { LoanJobMonitor } from '../../loan-job-monitor.js';
 import { SchemaCapabilityUnavailableException } from '../../../../../shared/infrastructure/prisma/schema-capabilities.js';
 import { assertLoanSchema, loanFailureDiagnostic, scopedLoanTransaction, SANCTION_OPERATION_SCHEMA } from '../../loan-schema.js';
 import { lockCirculationScope, lockCirculationUser } from '../../integration/loan-operation-scope.js';
+import { readInstitutionalBlock } from '../../../../users/infrastructure/persistence/prisma/institutional-block.js';
 import { lockLoanAdministration, LoanScopeChangedError } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
 
 class PendingCopyExpiry extends Error {
@@ -134,7 +136,7 @@ export class PrismaReservationRepository implements ReservationRepository {
     );
   }
 
-  async findMany(query: ReservationsQuery): Promise<Page<Reservation>> {
+  async findMany(query: ReservationsQuery, staff = false): Promise<Page<Reservation>> {
     // Los listados son lecturas: la reconciliación la realizan el job o una operación focal.
     const filter = () => {
       const base = this.select();
@@ -174,6 +176,33 @@ export class PrismaReservationRepository implements ReservationRepository {
     ) : [];
     const loanByReservation = new Map(loans.map((loan) => [loan.reservaId, loan.id]));
     const items = rows.map((row) => this.map(row, loanByReservation.get(row.id) ?? null));
+    if (staff && rows.length) {
+      // Proyectar solo la página autorizada: cuatro consultas fijas, nunca una por titular/ejemplar.
+      const copies = await this.runtime().query(this.prisma.sql.public.ejemplares.select('id', 'recursoId')
+        .where((r, f) => f.in(r.id, [...new Set(rows.map(row => row.ejemplarId))])).build());
+      const resources = copies.length ? await this.runtime().query(this.prisma.sql.public.recursos.select('id', 'categoriaId')
+        .where((r, f) => f.in(r.id, [...new Set(copies.map(copy => copy.recursoId))])).build()) : [];
+      const categories = resources.length ? await this.runtime().query(this.prisma.sql.public.categorias_recurso.select('id', 'nombre')
+        .where((r, f) => f.in(r.id, [...new Set(resources.map(resource => resource.categoriaId))])).build()) : [];
+      const audits = await this.runtime().query<{ usuarioId: string; accion: string }>(this.prisma.client.raw.sql`
+        SELECT DISTINCT ON ("usuarioId") "usuarioId"::text AS "usuarioId", accion
+        FROM public.auditorias_usuario
+        WHERE "usuarioId" = ANY(ARRAY(SELECT value::uuid FROM jsonb_array_elements_text(${param(JSON.stringify([...new Set(rows.map(row => row.usuarioId))]), { codecId: 'pg/text@1' })}::jsonb)))
+          AND accion IN ('BLOQUEO_INSTITUCIONAL_APLICADO', 'BLOQUEO_INSTITUCIONAL_LEVANTADO')
+        ORDER BY "usuarioId", fecha DESC
+      `.returnsRow({ usuarioId: 'pg/text@1', accion: 'pg/text@1' }).build());
+      const resourceByCopy = new Map(copies.map(copy => [copy.id, copy.recursoId]));
+      const categoryByResource = new Map(resources.map(resource => [resource.id, resource.categoriaId]));
+      const nameByCategory = new Map(categories.map(category => [category.id, category.nombre]));
+      const blockedByUser = new Map<string, boolean>();
+      for (const audit of audits) if (audit.usuarioId && !blockedByUser.has(audit.usuarioId))
+        blockedByUser.set(audit.usuarioId, audit.accion === 'BLOQUEO_INSTITUCIONAL_APLICADO');
+      for (const item of items) {
+        const categoryId = categoryByResource.get(resourceByCopy.get(item.copyId) ?? '');
+        item.categoryName = categoryId ? nameByCategory.get(categoryId) ?? null : null;
+        item.institutionalBlocked = blockedByUser.get(item.userId) ?? false;
+      }
+    }
     return {
       items,
       total: Number(counts[0]?.total ?? 0),
@@ -240,6 +269,8 @@ export class PrismaReservationRepository implements ReservationRepository {
         if (eligibilityError) return { error: eligibilityError };
         if (users[0].vinculacionVigente !== true)
           return { error: new ConflictException('El usuario no es elegible para préstamos.') };
+        if ((await readInstitutionalBlock(this.prisma, tx, data.userId)).blocked)
+          return { error: new ConflictException('El titular tiene un bloqueo institucional vigente.') };
         const operationError = await this.operationEligibility(
           tx,
           data.userId,
@@ -448,6 +479,8 @@ export class PrismaReservationRepository implements ReservationRepository {
       }
       if (users[0].vinculacionVigente !== true)
         return { error: new ConflictException('El usuario no es elegible para préstamos.') };
+      if ((await readInstitutionalBlock(this.prisma, tx, reservation.usuarioId)).blocked)
+        return { error: new ConflictException('El titular tiene un bloqueo institucional vigente; no se puede entregar la reserva.') };
       const operationError = await this.operationEligibility(
         tx,
         reservation.usuarioId,

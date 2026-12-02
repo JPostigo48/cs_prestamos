@@ -20,7 +20,7 @@ export interface CancelReservationData {
 }
 
 export abstract class ReservationRepository {
-  abstract findMany(query: ReservationsQuery): Promise<Page<Reservation>>;
+  abstract findMany(query: ReservationsQuery, staff?: boolean): Promise<Page<Reservation>>;
   abstract hasOpenReservationOrLoan(userId: string): Promise<boolean>;
   abstract create(data: CreateReservationData): Promise<Reservation>;
   abstract findById(reservationId: string): Promise<Reservation | null>;

@@ -92,7 +92,7 @@ test('detalles revalidados ignoran respuesta vieja en vuelo y conservan identifi
 
 for (const staff of [false, true]) test(`reservas ${staff}: actualizar recupera capacidad y fallo posterior no conserva READY`, async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
-  const reservation = { id: 'review-reservation', copyId: 'c1', userId: session().user.id, requestedAt: '2099-01-01T00:00:00Z', pickupDeadline: '2099-01-01T01:00:00Z', configurationSnapshot: null, status: 'CONFIRMADA' }
+  const reservation = { id: 'review-reservation', copyId: 'c1', userId: session().user.id, requestedAt: new Date(Date.now() - 60_000).toISOString(), pickupDeadline: new Date(Date.now() + 3_600_000).toISOString(), configurationSnapshot: null, status: 'CONFIRMADA' }
   let ready = false, fail = false, writes = 0, reads = 0
   globalThis.fetch = async (url, options) => {
     if (options.method !== 'GET') { writes++; throw Error('No debe escribir') }

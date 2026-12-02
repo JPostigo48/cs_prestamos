@@ -2,6 +2,7 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { getActiveLoans, getOverdueLoans, type Loan } from '../api/loans-api'
 import { getSession } from '../../auth/api/auth-api'
+import { useSessionContext } from '../../auth/useSessionContext'
 import { ArrowLeftRight, CalendarDays, Check, ClockAlert } from '@lucide/vue'
 import { useCopyDetails } from '../../inventory/useCopyDetails'
 import { useUserDetails } from '../../users/useUserDetails'
@@ -17,6 +18,9 @@ import { dateTime } from '../../../shared/format'
 const active = useRemote(getActiveLoans)
 const overdue = useRemote(getOverdueLoans)
 const tab = ref<'active' | 'overdue' | 'pickups'>('active')
+const sessionContext = useSessionContext()
+const pickupTotal = ref<number | null>(null)
+watch(sessionContext.active, active => { if (!active) pickupTotal.value = null })
 const current = computed(() => (tab.value === 'active' ? active : overdue))
 const selected = ref<Loan | null>(null)
 const incidentLoan = ref<Loan | null>(null)
@@ -105,10 +109,10 @@ onScopeDispose(() => {
       <ArrowLeftRight :size="16" aria-hidden="true" /><span>Activos · {{ active.data.value?.length ?? '—' }}</span></button
     ><button class="overdue-tab" :aria-pressed="tab === 'overdue'" @click="selectTab('overdue')">
       <ClockAlert :size="16" aria-hidden="true" /><span>En mora · {{ overdue.data.value?.length ?? '—' }}</span></button
-    ><button :aria-pressed="tab === 'pickups'" @click="selectTab('pickups')"><CalendarDays :size="16" aria-hidden="true" /><span>Entregas de reservas</span></button>
+    ><button :aria-pressed="tab === 'pickups'" @click="selectTab('pickups')"><CalendarDays :size="16" aria-hidden="true" /><span>Entregas de reservas · {{ pickupTotal ?? '—' }}</span></button>
   </div>
   <div v-if="tab === 'pickups'" data-reservations-panel>
-    <ReservationsPanel staff @changed="refreshAfterPickup" />
+    <ReservationsPanel staff @changed="refreshAfterPickup" @total="pickupTotal = sessionContext.isCurrent() ? $event : null" />
   </div>
   <p v-if="tab !== 'pickups' && (tab === 'active' ? overdue.error.value : active.error.value)" class="error" role="alert">
     La otra lista no pudo cargarse. Selecciónala para consultar el error y reintentar.

@@ -11,6 +11,7 @@ export interface Page<T> extends PageQuery {
 }
 export interface ResourceHistoryQuery extends PageQuery {
   status?: LoanStatus;
+  copyId?: string;
 }
 export interface ReservationsQuery extends PageQuery {
   status?: ReservationStatus;

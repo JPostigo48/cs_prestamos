@@ -58,16 +58,19 @@ import { UploadLoanEvidenceDto } from '../dto/upload-loan-evidence.dto.js';
 import { UploadLoanEvidenceUseCase } from '../../application/use-cases/upload-loan-evidence.use-case.js';
 import {
   ListReservationsUseCase,
+  ListCopyHistoryUseCase,
   ListResourceHistoryUseCase,
   SaveReturnChecklistUseCase,
 } from '../../application/use-cases/loan-contracts.use-cases.js';
 import {
   ReservationsQueryDto,
   ResourceHistoryQueryDto,
+  CopyHistoryQueryDto,
   SaveReturnChecklistDto,
 } from '../dto/loan-contracts.dto.js';
 import {
   LoanHistoryPageResponseDto,
+  CopyHistoryPageResponseDto,
   ReservationsPageResponseDto,
   ReturnChecklistResponseDto,
 } from '../dto/loans-response.dto.js';
@@ -89,6 +92,7 @@ export class LoansController {
     private readonly uploadLoanEvidence: UploadLoanEvidenceUseCase,
     private readonly listReservations: ListReservationsUseCase,
     private readonly listResourceHistory: ListResourceHistoryUseCase,
+    private readonly listCopyHistory: ListCopyHistoryUseCase,
     private readonly saveChecklist: SaveReturnChecklistUseCase,
   ) {}
 
@@ -118,6 +122,7 @@ export class LoansController {
   @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, maximum: 21474836, default: 1 } })
   @ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } })
   @ApiQuery({ name: 'status', required: false, enum: LoanStatus })
+  @ApiQuery({ name: 'copyId', required: false, schema: { type: 'string', format: 'uuid' } })
   @UseGuards(RolesGuard)
   @Roles(AccessRole.OPERATOR, AccessRole.ADMINISTRATOR)
   @ApiParam({
@@ -132,7 +137,7 @@ export class LoansController {
   @ApiOperation({
     summary: 'Historial de préstamos del artículo',
     description:
-      'Solo personal operativo. No expone el historial de otros usuarios en detalle del catálogo de USUARIO. Orden inicio descendente e ID ascendente.',
+      'Solo personal operativo. Proyecta titular, CUI, código de ejemplar y actor conocido exclusivamente aquí. copyId debe pertenecer al recurso. Orden inicio descendente e ID ascendente.',
   })
   @ApiExtension('x-implementation-status', 'implemented')
   resourceHistory(
@@ -140,6 +145,21 @@ export class LoansController {
     @Query() query: ResourceHistoryQueryDto,
   ) {
     return this.listResourceHistory.execute(id, query);
+  }
+
+  @Get('resource/:resourceId/copy-history')
+  @UseGuards(RolesGuard)
+  @Roles(AccessRole.OPERATOR, AccessRole.ADMINISTRATOR)
+  @ApiParam({ name: 'resourceId', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 } })
+  @ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } })
+  @ApiQuery({ name: 'copyId', required: false, schema: { type: 'string', format: 'uuid' } })
+  @ApiHttpErrors(400, 401, 403, 404)
+  @ApiOkResponse({ type: CopyHistoryPageResponseDto })
+  @ApiOperation({ summary: 'Transiciones auditadas de ejemplares', description: 'Solo personal. Transiciones registradas, no estado inferido; orden fecha descendente, ID y ejemplar ascendentes.' })
+  @ApiExtension('x-implementation-status', 'implemented')
+  copyHistory(@Param('resourceId', new ParseUUIDPipe()) id: string, @Query() query: CopyHistoryQueryDto) {
+    return this.listCopyHistory.execute(id, query);
   }
 
   @Post(':loanId/return-checklist')

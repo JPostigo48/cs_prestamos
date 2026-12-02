@@ -108,3 +108,27 @@ test('sesión vencida: indica iniciar sesión y nunca muestra el detalle técnic
     assert.doesNotMatch(text(root), /session_store|a1000000|aún no tiene préstamos/)
   } finally { unmount() }
 })
+
+test('personal consulta cambios auditados solo al desplegar; filtros por ejemplar no afectan otras sesiones', async () => {
+  const paths = []
+  globalThis.fetch = async url => {
+    const path = urlOf(url)
+    paths.push(path.pathname + path.search)
+    if (path.pathname.endsWith('/copy-history')) return Response.json({ page: 1, limit: 20, total: 1, items: [{
+      id: first, copyId: second, copyCode: 'INV-2', at: '2026-01-01T00:00:00Z', action: 'INVENTARIO_ESTADO_EDITADO',
+      before: { status: 'NO_DISPONIBLE', condition: 'DANADO' }, after: { status: 'DISPONIBLE', condition: 'APTO' },
+      actorName: 'Operador', observation: 'Aptitud verificada',
+    }] })
+    return page()
+  }
+  const { root, unmount } = mount(History, { resourceId: first, copies: [{ id: second, codigoInventario: 'INV-2' }] })
+  try {
+    await flush()
+    assert.equal(paths.length, 1)
+    await model(findAll(root, node => node.tag === 'select')[1], second)
+    assert.match(paths.at(-1), /copyId=/)
+    await event(find(root, 'button', 'Ver cambios auditados de ejemplares'), 'click')
+    assert.match(paths.at(-1), /copy-history.*copyId=/)
+    assert.match(text(root), /DANADO.*APTO.*Aptitud verificada/s)
+  } finally { unmount() }
+})

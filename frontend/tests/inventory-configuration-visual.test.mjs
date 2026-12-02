@@ -111,3 +111,26 @@ test('detalle: duración efectiva y accesorios reales usan resourceId, con error
     assert.ok(calls.includes(`/api/loans/user/${session().user.id}/history`))
   } finally { app.unmount() }
 })
+
+for (const role of ['USUARIO', 'OPERADOR', 'ADMINISTRADOR']) test(`detalle compartido con reserva y carga staff aislada: ${role}`, async () => {
+  auth.saveSession(session(role))
+  const calls = []
+  globalThis.fetch = async url => {
+    calls.push(url)
+    if (url.includes('/loans/resource/')) return Response.json({ items: [], total: 0, page: 1, limit: 20 })
+    if (url.includes('/loans/user/')) return Response.json([])
+    if (url.includes('/loans/reservations?')) return Response.json({ items: [], total: 0, page: 1, limit: 1 })
+    if (url.endsWith('/copies')) return Response.json([])
+    if (url.endsWith('/accessories')) return Response.json({ items: [{ id: 'accessory', nombre: 'Cargador' }] })
+    return Response.json({ ...resource, categoria: category, loanPolicy: policy })
+  }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/app/resources/:resourceId', component: { render: () => null } }] })
+  await router.push('/app/resources/resource')
+  const app = mount(Detail, {}, [router])
+  try {
+    await flush()
+    assert.match(text(find(app.root, 'header')), /Préstamo máximo:\s*3 horas/)
+    assert.match(text(app.root), /Disponibilidad.*Cargador.*Ejemplares/s)
+    assert.equal(calls.some(url => url.includes('/loans/resource/')), role !== 'USUARIO')
+  } finally { app.unmount() }
+})

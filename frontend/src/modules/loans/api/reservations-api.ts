@@ -6,6 +6,8 @@ import type { Loan } from './loans-api'
 import { guardedMutation, mutationConfirmation } from '../../../shared/api/mutation-guard'
 import { validInstant } from '../../../shared/api/calendar'
 export interface Reservation {
+  categoryName?: string | null
+  institutionalBlocked?: boolean
   id: string
   userId: string
   copyId: string
@@ -39,7 +41,9 @@ export async function listReservations(query: Record<string, string>, signal?: A
       ['CONFIRMADA', 'RECOGIDA', 'CANCELADA', 'VENCIDA'].includes(r.status) &&
       validSnapshot(r.configurationSnapshot) && (r.configurationSnapshot === null || r.configurationSnapshot.copyId === r.copyId) &&
       (staff || r.userId === owner) && (!query.userId || r.userId === query.userId) &&
-      (!query.copyId || r.copyId === query.copyId) && (!query.status || r.status === query.status)
+      (!query.copyId || r.copyId === query.copyId) && (!query.status || r.status === query.status) &&
+      (r.categoryName === undefined || r.categoryName === null || typeof r.categoryName === 'string') &&
+      (r.institutionalBlocked === undefined || (staff && typeof r.institutionalBlocked === 'boolean'))
   }, page, limit)
   for (const item of result.items) {
     if (

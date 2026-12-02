@@ -133,7 +133,9 @@ for (const staff of [false, true]) test(`reservas ${staff ? 'entrega' : 'cancela
     assert.match(text(app.root), /Actualización de inventario pendiente/)
     assert.equal(find(app.root, 'button', staff ? 'Confirmar entrega' : 'Cancelar mi reserva').props.disabled, true)
     await event(find(app.root, 'button', staff ? 'Confirmar entrega' : 'Cancelar mi reserva'), 'click')
-    await event(find(app.root, 'form'), 'submit'); assert.equal(writes, 0)
+    if (staff) assert.equal(findAll(app.root, node => node.tag === 'form').length, 0)
+    else await event(find(app.root, 'form'), 'submit')
+    assert.equal(writes, 0)
   } finally { app.unmount() }
 })
 for (const current of [undefined, null]) test(`sanción ${current}: episodio desconocido no se anuncia ausente`, async () => {

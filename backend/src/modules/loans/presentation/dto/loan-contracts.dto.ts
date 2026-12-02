@@ -46,6 +46,16 @@ export class ResourceHistoryQueryDto extends LoanPageQueryDto {
   @ValidateIf((_o, v) => v !== undefined)
   @IsEnum(LoanStatus)
   status?: LoanStatus;
+  @ApiPropertyOptional({ type: String, format: 'uuid', description: 'Ejemplar perteneciente al recurso solicitado.' })
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsUUID()
+  copyId?: string;
+}
+export class CopyHistoryQueryDto extends LoanPageQueryDto {
+  @ApiPropertyOptional({ type: String, format: 'uuid' })
+  @ValidateIf((_o, v) => v !== undefined)
+  @IsUUID()
+  copyId?: string;
 }
 export class ReservationsQueryDto extends LoanPageQueryDto {
   @ApiPropertyOptional({ enum: ReservationStatus })
