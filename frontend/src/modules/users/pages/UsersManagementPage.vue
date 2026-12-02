@@ -8,31 +8,24 @@ import { useDebouncedText, usePeoplePage } from '../usePeoplePage'
 import PaginationControls from '../../../shared/components/PaginationControls.vue'
 import RemoteState from '../../../shared/components/RemoteState.vue'
 import StatusBadge from '../../../shared/components/StatusBadge.vue'
-import { History, Search, Settings2, UserPlus } from '@lucide/vue'
+import { History, Search, Settings2 } from '@lucide/vue'
 const type = ref(''),
   affiliation = ref(''),
   institutionalId = ref(''),
   search = ref('')
 const { text: appliedId, composition: idComposition } = useDebouncedText(() => institutionalId.value, () => `${type.value}:${affiliation.value}`)
-const { text: appliedName, composition: nameComposition } = useDebouncedText(() => search.value.toLocaleLowerCase())
+const { text: appliedName, pending: namePending, composition: nameComposition } = useDebouncedText(() => search.value, undefined, 3)
 const users = usePeoplePage(
-  () => ({ userType: type.value, vinculacionVigente: affiliation.value, institutionalId: appliedId.value }),
+  () => ({ userType: type.value, vinculacionVigente: affiliation.value, institutionalId: appliedId.value, name: appliedName.value }),
   (filters, page, limit, signal) => listUsers({ ...filters, page: String(page), limit: String(limit) }, signal),
+  () => namePending.value,
 )
-const filtered = computed(
-  () =>
-    users.data.value?.items.filter((u) =>
-      u.name.toLocaleLowerCase().includes(appliedName.value),
-    ) ?? [],
-)
+const items = computed(() => users.data.value?.items ?? [])
 const history = ref<UserProfile | null>(null),
   actions = ref<UserProfile | null>(null)
 </script>
 <template>
   <section class="users-page">
-  <div class="users-toolbar">
-    <RouterLink class="registration-link" to="/app/registrations"><UserPlus :size="18" aria-hidden="true" /> Solicitudes y alta de cuentas</RouterLink>
-  </div>
   <div class="panel row users-filters" role="group" aria-label="Filtros de usuarios">
     <label
       >Tipo<select v-model="type">
@@ -48,14 +41,14 @@ const history = ref<UserProfile | null>(null),
         <option value="false">No vigente</option>
       </select></label
     ><label>Identificador institucional exacto<input v-model="institutionalId" v-on="idComposition" maxlength="80" /></label
-    ><label class="name-search">Nombre en esta página<span><Search :size="16" aria-hidden="true" /><input v-model="search" v-on="nameComposition" type="search" /></span></label>
+    ><label class="name-search">Buscar por nombre<span><Search :size="16" aria-hidden="true" /><input v-model="search" v-on="nameComposition" type="search" /></span></label>
   </div>
   <h2 :ref="users.resultsHeading" class="users-results" tabindex="-1">Usuarios<span v-if="users.model.value && users.model.value.total !== null"> ({{ users.model.value.total }})</span></h2>
-  <p v-if="users.data.value?.model.total === null" class="muted">No se conoce el total de usuarios.</p>
-  <RemoteState :loading="users.loading.value" :error="users.error.value" @retry="users.refresh"
+  <p v-if="!namePending && users.data.value?.model.total === null" class="muted">No se conoce el total de usuarios.</p>
+  <RemoteState :loading="namePending || users.loading.value" :error="namePending ? '' : users.error.value" @retry="users.refresh"
     ><template v-if="users.data.value"
-      ><p v-if="!filtered.length" class="muted" role="status">{{ appliedName ? 'No hay coincidencias de nombre en esta página.' : 'No hay usuarios en esta página con esos filtros.' }}</p>
-      <div v-if="filtered.length" class="panel table-wrap desktop-only users-table" tabindex="0" role="region" aria-label="Listado de usuarios">
+      ><p v-if="!items.length" class="muted" role="status">{{ users.model.value?.total === 0 ? 'No hay usuarios que coincidan con los filtros.' : 'No hay usuarios en esta página con esos filtros.' }}</p>
+      <div v-if="items.length" class="panel table-wrap desktop-only users-table" tabindex="0" role="region" aria-label="Listado de usuarios">
         <table>
           <thead>
             <tr>
@@ -67,7 +60,7 @@ const history = ref<UserProfile | null>(null),
             </tr>
           </thead>
           <tbody>
-            <tr v-for="user in filtered" :key="user.id">
+            <tr v-for="user in items" :key="user.id">
               <td>
                 <strong>{{ user.name }}</strong>
                 <p class="muted">{{ user.institutionalId || 'Sin identificador institucional' }}</p>
@@ -90,7 +83,7 @@ const history = ref<UserProfile | null>(null),
         </table>
       </div>
       <div class="mobile-only">
-        <article v-for="user in filtered" :key="user.id" class="panel user-card">
+        <article v-for="user in items" :key="user.id" class="panel user-card">
           <div class="user-card-heading"><div><h2>{{ user.name }}</h2><p class="muted">{{ user.institutionalId || 'Sin identificador institucional' }}</p></div><button class="history-link" @click="history = user"><History :size="15" aria-hidden="true" /> Historial</button></div>
           <p class="user-card-meta"><StatusBadge :tone="user.hasCurrentAffiliation ? 'success' : 'neutral'">{{ user.hasCurrentAffiliation ? 'Vinculación vigente' : 'No vigente' }}</StatusBadge><span>{{ user.userType }}</span></p>
           <div class="user-card-footer"><StatusBadge :tone="user.trustPercentage >= 80 ? 'info' : user.trustPercentage >= 50 ? 'warning' : 'danger'">{{ user.trustPercentage }} % confianza</StatusBadge><button class="manage-button" @click="actions = user"><Settings2 :size="16" aria-hidden="true" /> Cuenta, rol y sanciones</button></div>
@@ -114,8 +107,6 @@ const history = ref<UserProfile | null>(null),
   </section>
 </template>
 <style scoped>
-.users-toolbar { display: flex; justify-content: flex-end; margin-bottom: 16px; }
-.registration-link { display: inline-flex; align-items: center; gap: 8px; color: #1e3a5f; font-size: 13px; font-weight: 700; }
 .users-filters { align-items: end; padding: 12px 16px; gap: 12px; }
 .users-filters label { display: grid; gap: 4px; font-size: 13px; color: #475569; font-weight: 600; flex: 1 1 160px; min-width: 0; }
 .users-filters .name-search { flex-basis: 220px; }

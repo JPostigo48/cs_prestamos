@@ -120,18 +120,22 @@ test('sanción compacta: motivo de política histórica, impacto real y sin bloq
     assert.ok(find(app.root, 'time').props.datetime)
   } finally { app.unmount() }
 })
-test('trust: reglas oficiales requieren contexto; suspensiones manuales legítimas se conservan', async () => {
+test('trust: selector consume exclusivamente directas del servidor y rechaza otras clases', async () => {
   const official = kind => rule({ description: JSON.stringify({ format: 'epcc.official-policy/v1', kind, trustEffect: 'DISCOUNT' }) })
-  const candidates = [rule(), ...['DAMAGE', 'LOSS', 'LATENESS', 'NO_SHOW', 'ACCESS', 'TRUST', 'REWARD'].map(official), rule({ suspensionType: 'NINGUNA', suspensionDays: null }), rule({ status: 'INACTIVA' }), rule({ suspensionDays: 0 })]
-  globalThis.fetch = async url => { assert.equal(url, '/api/rules/active'); return Response.json(candidates) }
-  assert.deepEqual(await api.listSuspensionRules(), [rule()])
+  const direct = official('DIRECT')
+  globalThis.fetch = async url => { assert.equal(url, '/api/rules/direct'); return Response.json([direct]) }
+  assert.deepEqual(await api.listSuspensionRules(), [direct])
+  assert.equal(contracts.manualSuspensionRule(direct), true)
   assert.equal(contracts.manualSuspensionRule(official('DAMAGE')), false)
   assert.equal(contracts.manualSuspensionRule(rule({ penaltyPercentage: 0, suspensionType: 'INDEFINIDA', suspensionDays: null, description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'LOSS', trustEffect: 'SET_ZERO' }) })), false)
 })
-test('trust: selector conserva todas las reglas manuales versionadas compatibles del servidor', async () => {
-  const second = rule({ id: 'version-two', ruleId: '22222222-2222-4222-8222-222222222222', suspensionType: 'INDEFINIDA', suspensionDays: null, penaltyPercentage: 12 })
-  globalThis.fetch = async () => Response.json([rule(), second, rule({ description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'LATENESS' }) })])
-  assert.deepEqual(await api.listSuspensionRules(), [rule(), second])
+test('trust: selector admite descuento y cero indefinido directos; falla cerrado ante respuesta ajena', async () => {
+  const direct = rule({ description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'DIRECT', trustEffect: 'DISCOUNT' }) })
+  const zero = rule({ id: 'version-two', ruleId: '22222222-2222-4222-8222-222222222222', suspensionType: 'INDEFINIDA', suspensionDays: null, penaltyPercentage: 0, description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'DIRECT', trustEffect: 'SET_ZERO' }) })
+  globalThis.fetch = async () => Response.json([direct, zero])
+  assert.deepEqual(await api.listSuspensionRules(), [direct, zero])
+  globalThis.fetch = async () => Response.json([direct, rule({ description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'LATENESS' }) })])
+  await assert.rejects(api.listSuspensionRules(), e => e.status === 0)
 })
 test('trust: lectura de proyección escalada conserva regla inicial y acepta periodo efectivo ampliado', async () => {
   const detail = sanction({ startsAt: '2026-01-01T00:00:00Z', endsAt: '2026-02-01T00:00:00Z', resultingTrust: 0 })
@@ -140,6 +144,9 @@ test('trust: lectura de proyección escalada conserva regla inicial y acepta per
   assert.deepEqual(await api.getSanction(detail.id), detail)
 })
 test('trust: suspensión envía regla, motivo y clave de reintento; calendario y efecto salen del servidor', async () => {
+  const occurredAt = new Date(Date.now() - 30000).toISOString()
+  const incidentId = '123e4567-e89b-42d3-a456-426614174099'
+  const ruleVersionId = rule().id
   const startsAt = new Date(Date.now() - 1000).toISOString()
   const detail = sanction({ startsAt, endsAt: new Date(Date.parse(startsAt) + 7 * 86400000).toISOString() })
   globalThis.fetch = async (url, options) => {
@@ -147,17 +154,18 @@ test('trust: suspensión envía regla, motivo y clave de reintento; calendario y
     assert.equal(options.method, 'POST')
     const body = JSON.parse(options.body)
     assert.match(body.requestId, /^[0-9a-f-]{36}$/i)
-    assert.deepEqual({ ...body, requestId: undefined }, { ruleId, reason: 'Motivo', requestId: undefined })
+    assert.deepEqual({ ...body, requestId: undefined }, { ruleId, reason: 'Motivo', requestId: undefined, occurredAt, incidentId, ruleVersionId })
     return Response.json(detail)
   }
-  assert.deepEqual(await api.suspendUser(userId, { ruleId, reason: ' Motivo ' }), detail)
+  assert.deepEqual(await api.suspendUser(userId, { ruleId, reason: ' Motivo ', occurredAt, incidentId, ruleVersionId }), detail)
 })
 test('trust: suspensión incierta no confirma regla/duración contradictoria ni duplica envío', async () => {
+  const direct = { ruleId, reason: 'Motivo conservado', occurredAt: new Date(Date.now() - 30000).toISOString(), incidentId: '123e4567-e89b-42d3-a456-426614174099', ruleVersionId: rule().id }
   let calls = 0
   const target = 'trust-incierto'
   globalThis.fetch = async () => { calls++; return Response.json(sanction({ userId: target, endsAt: null })) }
-  await assert.rejects(api.suspendUser(target, { ruleId, reason: 'Motivo conservado' }), e => e.status === 0)
-  await assert.rejects(api.suspendUser(target, { ruleId, reason: 'Motivo conservado' }), e => e.status === 0)
+  await assert.rejects(api.suspendUser(target, direct), e => e.status === 0)
+  await assert.rejects(api.suspendUser(target, direct), e => e.status === 0)
   assert.equal(calls, 1)
 })
 test('trust: solo ADMINISTRADOR suspende/levanta; fundamento y regla son obligatorios', async () => {
@@ -222,14 +230,14 @@ test('trust: errores 403/500 son visibles, conservan sesión y permiten reconsul
     assert.match(text(app.root), /Motivo registrado/)
   } finally { app.unmount() }
 })
-test('trust: formulario administrativo selecciona regla real y omite fechas y porcentajes editables', async () => {
+test('trust: formulario administrativo selecciona regla real, incidente y fecha sin porcentajes editables', async () => {
   const calls = []
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options })
-    if (url.endsWith('/rules/active')) return Response.json([rule()])
+    if (url.endsWith('/rules/direct')) return Response.json([rule({ description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'DIRECT', trustEffect: 'DISCOUNT' }) })])
     if (url.endsWith('/suspensions')) {
       const startsAt = new Date(Date.now() - 1000).toISOString()
-      return Response.json(sanction({ startsAt, endsAt: new Date(Date.parse(startsAt) + 7 * 86400000).toISOString() }))
+      return Response.json(sanction({ startsAt, endsAt: new Date(Date.parse(startsAt) + 7 * 86400000).toISOString(), rule: rule({ description: JSON.stringify({ format: 'epcc.official-policy/v1', kind: 'DIRECT', trustEffect: 'DISCOUNT' }) }) }))
     }
     return Response.json([])
   }
@@ -237,18 +245,21 @@ test('trust: formulario administrativo selecciona regla real y omite fechas y po
   try {
     await flush()
     await event(find(app.root, 'button', 'Suspender'), 'click')
-    assert.equal(findAll(app.root, n => n.tag === 'input' && n.props.type === 'datetime-local').length, 0)
-    assert.equal(calls.filter(c => c.url.endsWith('/rules/active')).length, 1)
+    assert.equal(findAll(app.root, n => n.tag === 'input' && n.props.type === 'datetime-local').length, 1)
+    assert.equal(calls.filter(c => c.url.endsWith('/rules/direct')).length, 1)
     assert.equal(calls.filter(c => c.url.endsWith('/sanctions')).length, 0)
     const form = findAll(app.root, n => n.tag === 'form').find(n => text(n).includes('Suspender usuario'))
     await model(find(form, 'select'), ruleId)
     await model(find(form, 'textarea'), 'Motivo acreditado')
+    const localDate = new Date(Date.now() - 60000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+    await model(findAll(form, n => n.tag === 'input' && n.props.type === 'text')[0], '123e4567-e89b-42d3-a456-426614174099')
+    await model(findAll(form, n => n.tag === 'input' && n.props.type === 'datetime-local')[0], localDate)
     assert.match(text(form), /Consecuencia versionada real/)
     await event(form, 'submit')
     const write = calls.find(c => c.options.method === 'POST')
     const body = JSON.parse(write.options.body)
     assert.match(body.requestId, /^[0-9a-f-]{36}$/i)
-    assert.deepEqual({ ...body, requestId: undefined }, { reason: 'Motivo acreditado', ruleId, requestId: undefined })
+    assert.deepEqual({ ...body, requestId: undefined }, { reason: 'Motivo acreditado', ruleId, ruleVersionId: rule().id, incidentId: '123e4567-e89b-42d3-a456-426614174099', occurredAt: new Date(localDate).toISOString(), requestId: undefined })
     assert.match(text(app.root), /Suspensión confirmada/)
   } finally { app.unmount() }
 })
@@ -270,6 +281,7 @@ test('bloqueo: formulario aplica y levanta con consulta real, sin crear sancione
     await flush(); await event(find(app.root, 'button', 'Bloquear'), 'click'); await flush()
     const form = findAll(app.root, n => n.tag === 'form').find(n => text(n).includes('Bloqueo institucional'))
     assert.match(text(form), /Sin bloqueo institucional/)
+    assert.match(text(form), /no se entregan durante el bloqueo; si sigue acreditado al plazo de recogida, se cancelan sin inasistencia/)
     await model(find(form, 'select'), 'MATRICULA')
     await model(find(form, 'textarea'), 'Sin matrícula')
     await event(form, 'submit'); await flush()

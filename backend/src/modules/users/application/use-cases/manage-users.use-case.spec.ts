@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
+import { Temporal } from 'temporal-polyfill/full';
 import { inMemoryPrisma } from '../../../../../test/helpers/in-memory-prisma.js';
 import { PrismaUserRepository } from '../../infrastructure/persistence/prisma/prisma-user.repository.js';
 import { ManageUsersUseCase } from './manage-users.use-case.js';
@@ -32,26 +33,36 @@ describe('Managed users without database', () => {
     expect(db.rows('auditorias_usuario')).toHaveLength(0);
     expect((await repository.getLoanEligibility(userId)).enabled).toBe(true);
   });
-  it('bloquea y levanta bajo fila del titular sin tocar cuenta, reservas, sanciones ni vinculación', async () => {
+  it('bloquea y levanta bajo fila del titular, cancelando solo reservas futuras sin tocar préstamos', async () => {
     const account = { id: 'access', usuarioId: userId, habilitada: true };
-    const reservation = { id: 'reserved', usuarioId: userId, estado: 'CONFIRMADA' };
-    const sanction = { id: 'old', usuarioId: userId, estado: 'FINALIZADA' };
-    const { repository, db } = setup({ cuentas_acceso: [account], reservas: [reservation], sanciones: [sanction] });
+    const now = Date.now();
+    const reservation = { id: 'reserved', usuarioId: userId, ejemplarId: 'copy', estado: 'CONFIRMADA',
+      fechaRecogida: null, fechaLimiteRecogida: Temporal.Instant.fromEpochMilliseconds(now + 3600000) };
+    const sanction = { id: 'old', usuarioId: userId, estado: 'FINALIZADA',
+      fechaInicio: Temporal.Instant.fromEpochMilliseconds(now - 86400000),
+      fechaFin: Temporal.Instant.fromEpochMilliseconds(now - 60000) };
+    const { repository, db } = setup({ cuentas_acceso: [account], reservas: [reservation], sanciones: [sanction],
+      ejemplares: [{ id: 'copy', recursoId: 'resource', estado: 'RESERVADO', condicionFisica: 'APTO', habilitado: true }],
+      recursos: [{ id: 'resource', categoriaId: 'category', activo: true }], categorias_recurso: [{ id: 'category', activo: true }] });
+    // El doble clona las filas iniciales; restaurar los instantes originales.
+    Object.assign(db.rows('reservas')[0], reservation);
+    Object.assign(db.rows('sanciones')[0], sanction);
     const applied = await repository.setInstitutionalBlock(userId, true, 'MATRICULA', 'Matrícula no acreditada', actor);
     expect(applied).toMatchObject({ blocked: true, reason: 'MATRICULA', actor });
     expect(await repository.getLoanEligibility(userId)).toMatchObject({ enabled: false, reasons: ['BLOQUEO_INSTITUCIONAL'], institutionalBlock: applied });
-    expect(db.rows('auditorias_usuario')).toHaveLength(1);
+    expect(db.rows('auditorias_usuario')).toHaveLength(2);
     expect(db.rows('auditorias_usuario')[0].accion).toBe('BLOQUEO_INSTITUCIONAL_APLICADO');
     const lifted = await repository.setInstitutionalBlock(userId, false, null, 'Vinculación verificada', actor);
     expect(lifted.blocked).toBe(false);
     expect(await repository.getLoanEligibility(userId)).toMatchObject({ enabled: true, institutionalBlock: lifted });
-    expect(db.rows('auditorias_usuario')).toHaveLength(2);
+    expect(db.rows('auditorias_usuario')).toHaveLength(3);
     expect(db.rows('usuarios')[0]).toMatchObject(original);
     expect(db.rows('cuentas_acceso')).toEqual([account]);
-    expect(db.rows('reservas')).toEqual([reservation]);
+    expect(db.rows('reservas')[0]).toMatchObject({ id: 'reserved', estado: 'CANCELADA' });
+    expect(db.rows('ejemplares')[0].estado).toBe('DISPONIBLE');
     expect(db.rows('sanciones')).toEqual([sanction]);
     await expect(repository.setInstitutionalBlock(userId, false, null, 'Repetida', actor)).rejects.toThrow(ConflictException);
-    expect(db.rows('auditorias_usuario')).toHaveLength(2);
+    expect(db.rows('auditorias_usuario')).toHaveLength(3);
   });
 
   it('does not equate a disabled access account with an inactive domain user', async () => {

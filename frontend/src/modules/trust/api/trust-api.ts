@@ -37,9 +37,10 @@ export async function getSanction(id: string, signal?: AbortSignal) {
   return result
 }
 export async function listSuspensionRules(signal?: AbortSignal) {
-  const result = await authenticatedRequest<RuleVersion[]>('/rules/active', { signal })
+  const result = await authenticatedRequest<RuleVersion[]>('/rules/direct', { signal })
   if (!Array.isArray(result) || !result.every(validRule)) throw new ApiError('Listado de reglas inválido.', 0)
-  return result.filter(manualSuspensionRule)
+  if (!result.every(manualSuspensionRule)) throw new ApiError('Políticas directas inválidas.', 0)
+  return result
 }
 export async function resolveAppeal(
   id: string,
@@ -60,12 +61,14 @@ export async function resolveAppeal(
 }
 export const suspendUser = async (
   userId: string,
-  body: { ruleId: string; reason: string; requestId?: string; startsAt?: string; endsAt?: string | null },
+  body: { ruleId: string; reason: string; requestId?: string; startsAt?: string; endsAt?: string | null; occurredAt?: string; incidentId?: string; ruleVersionId?: string },
 ) => {
   administrator()
   const now = Date.now()
   if (!userId || !uuid(body.ruleId ?? '') || !body.reason.trim() || body.reason.length > 2000 ||
     (body.requestId !== undefined && !uuid(body.requestId)) ||
+    !body.occurredAt || !validInstant(body.occurredAt) || Date.parse(body.occurredAt) > now ||
+    !uuid(body.incidentId ?? '') || !uuid(body.ruleVersionId ?? '') ||
     (body.startsAt !== undefined && !validInstant(body.startsAt)) ||
     (body.endsAt !== undefined && body.endsAt !== null && (!validInstant(body.endsAt) || Date.parse(body.endsAt) <= Math.max(now, body.startsAt ? Date.parse(body.startsAt) : now))))
     throw new ApiError('Regla, motivo de hasta 2000 caracteres y periodo válidos obligatorios.', 400)

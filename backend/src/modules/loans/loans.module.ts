@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { ResourceTimelineController } from './presentation/controllers/resource-timeline.controller.js';
+import { PrismaResourceTimeline } from './infrastructure/persistence/prisma/prisma-resource-timeline.js';
+import { ResourceTimelineReader } from './domain/repositories/resource-timeline.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthModule } from '../auth/auth.module.js';
@@ -49,8 +52,9 @@ const useCases = [
 
 @Module({
   imports: [UsersModule, InventoryModule, AuthModule, RulesModule],
-  controllers: [LoansController],
+  controllers: [LoansController, ResourceTimelineController],
   providers: [
+    { provide: ResourceTimelineReader, useClass: PrismaResourceTimeline },
     ...useCases,
     DeadlineScheduler,
     LoanOverdueSynchronizer,

@@ -15,7 +15,7 @@ import { validLoan } from '../../loans/api/loan-contracts'
 import { getHistory } from '../../users/api/student-api'
 import { ApiError } from '../../../shared/api/client'
 import { isCopyEligibleForLoan } from '../api/copy-contracts'
-import { availabilityLabel, availabilityNotice, copyCondition, copyStatus, exampleCount, stockBreakdown } from '../inventory-presentation'
+import { availabilityLabel, availabilityNotice, copyCondition, copyStatus, exampleCount } from '../inventory-presentation'
 const reserving = ref(false)
 const reservationChanged = ref(false)
 const context = useSessionContext()
@@ -146,7 +146,7 @@ function closeReservation() {
 }
 </script>
 <template>
-  <RouterLink v-if="sessionActive && (!userDetail || !detail || resource.status.value === 404)" class="back-link" :class="{ 'user-back-link': userDetail }"
+  <RouterLink v-if="sessionActive && (!detail || resource.status.value === 404)" class="back-link" :class="{ 'user-back-link': userDetail }"
     :to="catalogDestination(route.query, route.query.origin === 'management' && session.user.role === 'ADMINISTRADOR')">
     <template v-if="userDetail"><span aria-hidden="true">←</span> Volver al catálogo</template>
     <template v-else>← {{ route.query.origin === 'management' && session.user.role === 'ADMINISTRADOR' ? 'Volver al inventario' : 'Volver al catálogo' }}</template>
@@ -232,7 +232,6 @@ function closeReservation() {
         </section>
         <section class="panel detail-panel copy-panel user-copies" aria-labelledby="copies-title">
           <h2 id="copies-title">Ejemplares</h2>
-          <p v-if="staff && resource.data.value?.registeredStock" class="muted">{{ stockBreakdown(resource.data.value.registeredStock) }}. Un ejemplar libre registrado no siempre se puede prestar.</p>
           <RemoteState :loading="copies.loading.value" :error="copies.error.value" @retry="copies.refresh">
             <ul v-if="copies.data.value?.length" class="copy-list">
               <li v-for="copy in copies.data.value" :key="copy.id">

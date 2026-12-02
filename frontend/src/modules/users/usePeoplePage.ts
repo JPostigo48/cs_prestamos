@@ -10,16 +10,19 @@ const pageSize = 20
 export function usePeoplePage<F extends object, T>(
   filters: () => F,
   load: (filters: F, page: number, limit: number, signal: AbortSignal) => Promise<Envelope<T>>,
+  pending = () => false,
 ) {
   const page = ref(1)
   const confirmed = shallowRef<PaginationModel | null>(null)
   const resultsHeading = ref<HTMLElement | null>(null)
   const pager = ref<HTMLElement | null>(null)
   const filterKey = computed(() => JSON.stringify(filters()))
-  const key = computed(() => `${page.value}:${filterKey.value}`)
+  // Un borrador pendiente invalida la lectura anterior sin enviar otra hasta aplicarse.
+  const key = computed(() => pending() ? null : `${page.value}:${filterKey.value}`)
 
   watch(filterKey, () => { page.value = 1; confirmed.value = null }, { flush: 'sync' })
   const remote = useRemote(async signal => {
+    if (pending()) return null
     const requestedPage = page.value
     const result = await load(filters(), requestedPage, pageSize, signal)
     if (!Array.isArray(result?.items)) throw new Error('No se pudo leer el listado. Vuelve a intentarlo.')
@@ -39,7 +42,7 @@ export function usePeoplePage<F extends object, T>(
     if (result) confirmed.value = result.model
   }, { flush: 'sync' })
 
-  const model = computed(() => remote.error.value ? null : confirmed.value)
+  const model = computed(() => pending() || remote.error.value ? null : confirmed.value)
   const pagerVisible = computed(() => !!model.value && (model.value.page > 1 || model.value.next !== 'no'))
   watch(pagerVisible, async visible => {
     const doc = pager.value?.ownerDocument
@@ -60,16 +63,19 @@ export function usePeoplePage<F extends object, T>(
   return { ...remote, error: computed(() => peopleError(remote.error.value)), model, changePage, resultsHeading, pager }
 }
 
-export function useDebouncedText(source: () => string, commitOn = () => '') {
-  const normalized = () => source().trim()
+export function useDebouncedText(source: () => string, commitOn = () => '', minLength = 0) {
+  const normalized = () => {
+    const value = source().trim()
+    return value.length >= minLength ? value : ''
+  }
   const text = ref(normalized())
   const composing = ref(false)
   const finishComposition = () => { composing.value = false }
   watch([normalized, commitOn, composing], ([value, selection, isComposing], [, previousSelection], onCleanup) => {
     // v-model ignora la entrada parcial, pero no cancela un temporizador anterior.
     if (isComposing || value === text.value) return
-    // El selector confirma el borrador antes de que el listado observe la clave.
-    if (selection !== previousSelection) {
+    // El selector confirma el borrador; una búsqueda por debajo del umbral se retira sin esperar.
+    if (selection !== previousSelection || (minLength > 0 && !value)) {
       text.value = value
       return
     }
@@ -78,6 +84,7 @@ export function useDebouncedText(source: () => string, commitOn = () => '') {
   }, { flush: 'sync' })
   return {
     text,
+    pending: computed(() => normalized() !== text.value),
     composition: {
       compositionstart: () => { composing.value = true },
       compositionend: finishComposition,

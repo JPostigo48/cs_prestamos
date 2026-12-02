@@ -35,6 +35,7 @@ export abstract class UserRepository {
     userType?: string;
     hasCurrentAffiliation?: boolean;
     institutionalId?: string;
+    name?: string;
     page: number;
     limit: number;
   }): Promise<{ items: User[]; total: number; page: number; limit: number }>;

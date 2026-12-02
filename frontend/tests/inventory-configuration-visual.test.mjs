@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { load, loadComponent, testEnvironment, session } from './helpers/modules.mjs'
 import { mount, flush, find, findAll, event, model, text } from './helpers/renderer.mjs'
+import { inventoryResource } from './helpers/inventory-compatibility-fixtures.mjs'
 
 const auth = await load('modules/auth/api/auth-api')
 const Editor = await loadComponent('modules/inventory/components/ResourceEditorDialog')
@@ -114,6 +115,7 @@ test('detalle: duración efectiva y accesorios reales usan resourceId, con error
 
 for (const role of ['USUARIO', 'OPERADOR', 'ADMINISTRADOR']) test(`detalle compartido con reserva y carga staff aislada: ${role}`, async () => {
   auth.saveSession(session(role))
+  const management = role === 'ADMINISTRADOR'
   const calls = []
   globalThis.fetch = async url => {
     calls.push(url)
@@ -122,15 +124,26 @@ for (const role of ['USUARIO', 'OPERADOR', 'ADMINISTRADOR']) test(`detalle compa
     if (url.includes('/loans/reservations?')) return Response.json({ items: [], total: 0, page: 1, limit: 1 })
     if (url.endsWith('/copies')) return Response.json([])
     if (url.endsWith('/accessories')) return Response.json({ items: [{ id: 'accessory', nombre: 'Cargador' }] })
-    return Response.json({ ...resource, categoria: category, loanPolicy: policy })
+    return Response.json(inventoryResource(true, { ...resource, categoria: category, loanPolicy: policy }))
   }
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/app/resources/:resourceId', component: { render: () => null } }] })
-  await router.push('/app/resources/resource')
+  const destinations = ['/app/catalog/:resourceId', '/app/catalog', '/app/admin/inventory']
+  const router = createRouter({ history: createMemoryHistory(), routes: destinations.map(path => ({ path, component: { render: () => null } })) })
+  await router.push({ path: '/app/catalog/resource', query: { origin: management ? 'management' : 'catalog', page: '2', search: 'accesorio' } })
   const app = mount(Detail, {}, [router])
   try {
     await flush()
     assert.match(text(find(app.root, 'header')), /Préstamo máximo:\s*3 horas/)
     assert.match(text(app.root), /Disponibilidad.*Cargador.*Ejemplares/s)
+    assert.match(text(app.root), /Estado del inventario/)
+    assert.doesNotMatch(text(app.root), /Un ejemplar libre registrado no siempre se puede prestar/)
+    const backLabel = management ? 'Volver al inventario' : 'Volver al catálogo'
+    const links = findAll(app.root, node => node.tag === 'a' && (node.props['aria-label'] === backLabel || text(node).includes(backLabel)))
+    assert.equal(links.length, 1)
+    assert.equal(links[0].props['aria-label'], backLabel)
+    assert.ok(find(app.root, 'header').contains(links[0]))
+    await event(links[0], 'click', { button: 0, currentTarget: links[0] })
+    assert.equal(router.currentRoute.value.path, management ? '/app/admin/inventory' : '/app/catalog')
+    assert.deepEqual(router.currentRoute.value.query, { search: 'accesorio', page: '2' })
     assert.equal(calls.some(url => url.includes('/loans/resource/')), role !== 'USUARIO')
   } finally { app.unmount() }
 })

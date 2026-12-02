@@ -25,6 +25,8 @@ const sanctions = useRemote((signal) => getSanctions(props.user.id, signal), () 
 const eligibility = useRemote((signal) => verifyInstitutionalBlock(props.user.id, signal), () => props.user.id, false)
 const rules = useRemote(listSuspensionRules, () => isAdmin, false)
 const ruleId = ref('')
+const incidentId = ref('')
+const incidentAt = ref('')
 const selectedRule = computed(() => rules.data.value?.find(rule => rule.ruleId === ruleId.value))
 const section = ref<'account' | 'suspend' | 'block' | 'sanctions'>('account')
 watch(section, value => {
@@ -76,13 +78,21 @@ async function run(action: 'role' | 'suspend' | 'block' | 'lift') {
       notice.value = 'Rol actualizado. Las sesiones ya abiertas no se cierran automáticamente.'
     } else if (action === 'suspend') {
       if (!reason.value.trim() || !selectedRule.value || rules.error.value || rules.loading.value) throw new Error('Selecciona una regla vigente real y fundamenta la suspensión.')
+      const occurredAt = new Date(incidentAt.value)
+      if (!incidentId.value.trim() || !incidentAt.value || !Number.isFinite(occurredAt.getTime()) || occurredAt.getTime() > Date.now())
+        throw new Error('Indica la referencia interna y la fecha y hora acreditadas del incidente (no futuras).')
       const result = await suspendUser(props.user.id, {
         reason: reason.value.trim(),
         ruleId: selectedRule.value.ruleId,
+        ruleVersionId: selectedRule.value.id,
+        incidentId: incidentId.value.trim(),
+        occurredAt: occurredAt.toISOString(),
       })
       if (result.userId !== props.user.id)
         throw new Error('Respuesta de suspensión para otro usuario.')
       reason.value = ''
+      incidentId.value = ''
+      incidentAt.value = ''
       notice.value = 'Suspensión confirmada por el servidor.'
       if (sanctions.data.value) await sanctions.refresh()
     } else if (action === 'block') {
@@ -159,14 +169,16 @@ async function run(action: 'role' | 'suspend' | 'block' | 'lift') {
         <p v-if="rules.data.value?.length === 0">No hay reglas manuales vigentes con suspensión.</p>
         <template v-if="selectedRule"><p>{{ selectedRule.consequence }}</p><p>Tipo: {{ selectedRule.suspensionType }}<span v-if="selectedRule.suspensionDays !== null"> · {{ selectedRule.suspensionDays }} días</span>. Versión {{ selectedRule.number }}.</p></template>
       </RemoteState>
-      <p>El servidor calcula inicio y fin según la versión vigente y las sanciones pendientes. No se permiten fechas ni duraciones arbitrarias. Los daños, faltantes, pérdida y robo oficiales se gestionan desde el cierre contextual del préstamo, no desde una suspensión genérica.</p>
-      <label>Motivo<textarea v-model="reason" required maxlength="2000" :disabled="sending" /></label>
+      <p>La fecha del incidente es distinta del inicio de la suspensión, calculado por el servidor. Solo se admiten incidentes posteriores a la publicación vigente; los anteriores requieren revisión fuera de este formulario. Los daños, faltantes, pérdida y robo oficiales se gestionan desde el cierre contextual.</p>
+      <label>Fecha y hora acreditadas del incidente<input v-model="incidentAt" type="datetime-local" required :disabled="sending" /></label>
+      <label>Referencia interna de incidente/evidencia (UUID existente)<input v-model="incidentId" type="text" required :disabled="sending" autocomplete="off" /></label>
+      <label>Motivo y fundamento de la evidencia<textarea v-model="reason" required maxlength="2000" :disabled="sending" /></label>
       <p v-if="pendingMutation('suspend:' + user.id)" role="status">Resultado incierto. Conserva el motivo y consulta las sanciones antes de actuar; no se reenviará.</p>
       <button class="danger-action" :disabled="sending || !selectedRule || !!rules.error.value || rules.loading.value || !reason.trim() || pendingMutation('suspend:' + user.id)">Confirmar solicitud de suspensión</button>
     </form>
     <form v-show="section === 'block'" class="management-section stack" @submit.prevent="run('block')">
       <h3>Bloqueo institucional</h3>
-      <p>Independiente de sanciones, confianza, vinculación y cuenta. Conserva historial y devoluciones; las reservas existentes no se cancelan ni se entregan mientras dure el bloqueo y vencen normalmente.</p>
+      <p>Independiente de sanciones, confianza, vinculación y cuenta. Conserva el historial y permite devoluciones. Las reservas confirmadas no se entregan durante el bloqueo; si sigue acreditado al plazo de recogida, se cancelan sin inasistencia.</p>
       <RemoteState :loading="eligibility.loading.value" :error="peopleError(eligibility.error.value)" @retry="eligibility.refresh">
         <template v-if="eligibility.data.value?.institutionalBlock">
           <p role="status">{{ eligibility.data.value.institutionalBlock.blocked ? 'Bloqueado' : 'Sin bloqueo institucional' }}</p>

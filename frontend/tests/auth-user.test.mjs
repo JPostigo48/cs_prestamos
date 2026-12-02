@@ -282,6 +282,25 @@ test('documento de términos usa nodos seguros: HTML y enlaces ejecutables nunca
   } finally { app.unmount() }
 })
 
+test('Markdown sintético: tablas, anclas Unicode, enlaces internos, duplicados y texto legacy literal', () => {
+  const content = '# Términos públicos\n\n## 8. Acumulación de sanciones\n\n[Ir a sección](#8-acumulación-de-sanciones)\n\n| Causa | Efecto |\n| --- | --- |\n| Directa | **Cero** |\n\n## 8. Acumulación de sanciones\n\nTexto <img src=x onerror=alert(1)>\n\n[Malicioso](data:text/html,boom)\n\n<!-- epcc.policy-versions/v1: ["sintético"] -->'
+  const app = mount(TermsDocument, { content })
+  try {
+    const headings = findAll(app.root, n => n.tag === 'h3')
+    assert.equal(headings[0].props.id, '8-acumulación-de-sanciones')
+    assert.equal(headings[1].props.id, '8-acumulación-de-sanciones-1')
+    assert.equal(find(app.root, 'a').props.href, '#8-acumulación-de-sanciones')
+    assert.ok(find(app.root, 'table'))
+    assert.equal(findAll(app.root, n => n.tag === 'th').length, 2)
+    assert.equal(find(app.root, 'img'), undefined)
+    assert.match(text(app.root), /<img src=x onerror=alert\(1\)>/)
+    assert.doesNotMatch(text(app.root), /epcc\.policy-versions/)
+    assert.equal(findAll(app.root, n => n.tag === 'a').length, 1)
+  } finally { app.unmount() }
+  const legacy = mount(TermsDocument, { content: 'Términos antiguos sin Markdown\nTexto literal de una sola línea' })
+  try { assert.match(text(legacy.root), /Términos antiguos sin Markdown Texto literal/) } finally { legacy.unmount() }
+})
+
 test('mis términos: documento completo habilita casilla sin selección; aceptación incierta impide reenviar al reabrir', async () => {
   let posts = 0
   globalThis.fetch = async (url, options) => {

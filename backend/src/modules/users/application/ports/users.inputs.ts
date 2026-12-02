@@ -37,6 +37,7 @@ export type ListUsersInput = {
   userType?: string;
   hasCurrentAffiliation?: boolean;
   institutionalId?: string;
+  name?: string;
   page?: number;
   limit?: number;
 };

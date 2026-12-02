@@ -31,7 +31,8 @@ export interface RegistrationRequest {
 }
 const queryString = (query: Record<string, string>) =>
   new URLSearchParams(Object.entries(query).filter(([, v]) => v !== '')).toString()
-export const listUsers = (query: Record<string, string>, signal?: AbortSignal) =>
+type UsersQuery = Partial<Record<'name' | 'userType' | 'vinculacionVigente' | 'institutionalId' | 'page' | 'limit', string>>
+export const listUsers = (query: UsersQuery, signal?: AbortSignal) =>
   authenticatedRequest<Page<UserProfile>>('/users?' + queryString(query), { signal })
 export const listRegistrationRequests = (query: Record<string, string>, signal?: AbortSignal) =>
   authenticatedRequest<Page<RegistrationRequest>>(

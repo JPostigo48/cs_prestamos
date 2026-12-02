@@ -79,8 +79,9 @@ export function manualSuspensionRule(rule: RuleVersion): boolean {
   let policy: unknown
   try { policy = JSON.parse(rule.description) } catch { return rule.penaltyPercentage > 0 && rule.penaltyPercentage <= 100 }
   if (!record(policy) || policy.format !== 'epcc.official-policy/v1') return rule.penaltyPercentage > 0 && rule.penaltyPercentage <= 100
-  // Las políticas oficiales requieren contexto del préstamo, no una sanción genérica.
-  return false
+  return policy.kind === 'DIRECT' && (policy.trustEffect === 'SET_ZERO'
+    ? rule.penaltyPercentage === 0 && rule.suspensionType === 'INDEFINIDA'
+    : policy.trustEffect === 'DISCOUNT' && rule.penaltyPercentage > 0 && rule.penaltyPercentage <= 100)
 }
 export function validSuspension(value: unknown): value is SanctionDetail {
   return validSanctionDetail(value) && ['ACTIVA', 'PROGRAMADA'].includes(value.status) &&

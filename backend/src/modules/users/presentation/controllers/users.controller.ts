@@ -207,6 +207,12 @@ export class UsersController {
   })
   @ApiQuery({ name: 'institutionalId', required: false, type: String })
   @ApiQuery({
+    name: 'name',
+    required: false,
+    type: String,
+    description: 'Coincidencia parcial en nombres y apellidos, sin distinguir mayúsculas. Se ignora si tiene menos de 3 caracteres tras recortar los extremos.',
+  })
+  @ApiQuery({
     name: 'page',
     required: false,
     type: Number,
@@ -227,6 +233,7 @@ export class UsersController {
       userType?: string;
       vinculacionVigente?: string;
       institutionalId?: string;
+      name?: string;
       phone?: string;
       page?: number;
       limit?: number;
@@ -235,6 +242,7 @@ export class UsersController {
     return this.listUsers.execute({
       userType: query.userType,
       institutionalId: query.institutionalId,
+      name: query.name,
       hasCurrentAffiliation:
         query.vinculacionVigente === undefined
           ? undefined

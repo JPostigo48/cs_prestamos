@@ -14,7 +14,7 @@ function inline(text: string): VNodeChild[] {
     else if (match[3]) parts.push(h('code', match[3]))
     else if (match[4]) {
       const target = match[5] ?? ''
-      parts.push(/^https?:\/\/|^mailto:/i.test(target)
+      parts.push(/^(?:https?:\/\/[^\s/@]+(?:[^\s]*)?|mailto:[^\s@]+@[^\s@]+|#[\p{L}\p{N}_%-]+)$/iu.test(target)
         ? h('a', { href: target, target: '_blank', rel: 'noopener noreferrer' }, match[4])
         : match[4])
     } else parts.push(h('em', match[6]))
@@ -27,8 +27,9 @@ const tableCells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$
 const tableSeparator = (line: string) => line.includes('|') && tableCells(line).every((cell) => /^:?-{3,}:?$/.test(cell))
 const listItem = (line: string) => line.match(/^\s*(?:([-+*])|\d+[.)])\s+(.+)$/)
 function documentNodes(content: string): VNodeChild[] {
-  const lines = content.replace(/\r\n?/g, '\n').split('\n')
+  const lines = content.replace(/<!--\s*epcc\.policy-versions\/v1:[\s\S]*?-->/g, '').replace(/\r\n?/g, '\n').split('\n')
   const nodes: VNodeChild[] = []
+  const anchors = new Map<string, number>()
   let index = 0
   while (index < lines.length) {
     const line = lines[index]!.trim()
@@ -43,7 +44,11 @@ function documentNodes(content: string): VNodeChild[] {
     }
     const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*$/)
     if (heading) {
-      nodes.push(h(`h${Math.min(heading[1]!.length + 1, 6)}`, inline(heading[2]!)))
+      // Anclas Markdown estilo GitHub: conservan letras Unicode; duplicados reciben sufijo.
+      const base = heading[2]!.toLocaleLowerCase().replace(/[^\p{L}\p{N}_\s-]/gu, '').replace(/\s/g, '-').replace(/-+/g, '-')
+      const count = anchors.get(base) ?? 0
+      anchors.set(base, count + 1)
+      nodes.push(h(`h${Math.min(heading[1]!.length + 1, 6)}`, { id: count ? `${base}-${count}` : base }, inline(heading[2]!)))
       index++
       continue
     }
@@ -120,7 +125,9 @@ const DocumentBody = defineComponent({ setup: () => () => h('article', { class: 
 :deep(.terms-document pre) { padding: 1rem; overflow: auto; background: #f1f5f9; border-radius: 8px; }
 :deep(.terms-document pre code) { padding: 0; }
 :deep(.document-table) { overflow-x: auto; margin: 1rem 0; }
+:deep(.document-table:focus-visible) { outline: 2px solid #2563eb; outline-offset: 2px; }
 :deep(.terms-document table) { width: 100%; border-collapse: collapse; font-size: 13px; }
-:deep(.terms-document :is(th, td)) { text-align: left; padding: .65rem .8rem; border: 1px solid #e2e8f0; vertical-align: top; }
+:deep(.terms-document table:has(th:nth-child(4))) { min-inline-size: 34rem; }
+:deep(.terms-document :is(th, td)) { text-align: left; padding: .65rem .8rem; border: 1px solid #e2e8f0; vertical-align: top; overflow-wrap: normal; }
 :deep(.terms-document th) { background: #f1f5f9; color: #17375e; font-weight: 700; }
 </style>

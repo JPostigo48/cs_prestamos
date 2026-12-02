@@ -6,8 +6,11 @@ import {
 } from '@nestjs/common';
 import { Temporal } from 'temporal-polyfill';
 import type { AuditActor } from '../../../../../shared/application/audit-actor.js';
-import { PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
+import { committedDeadlineTransaction, PrismaService } from '../../../../../shared/infrastructure/prisma/prisma.service.js';
 import { lockLoanAdministration } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
+import { lockPublishedLoanPolicy } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
+import { lockCirculationScope } from '../../../../loans/infrastructure/integration/loan-operation-scope.js';
+import { PrismaSanctionRepository } from '../../../../rules/infrastructure/persistence/prisma/prisma-sanction.repository.js';
 import {
   instantToDate,
   nullableInstantToDate,
@@ -342,15 +345,21 @@ export class PrismaUserRepository extends UserRepository {
         (blocked ? !BLOCK_REASONS.some(item => item === reason) : reason !== null))
       throw new BadRequestException('Motivo institucional y justificación válidos obligatorios.');
     justification = justification.trim();
-    return this.prisma.client.transaction(async tx => {
+    return committedDeadlineTransaction(this.prisma, async tx => {
       await lockLoanAdministration(this.prisma, tx, 'shared');
+      if (blocked) await lockPublishedLoanPolicy(this.prisma, tx);
       // El mismo lock de fila que reservas/recogida serializa la transición y la entrega.
       const users = await tx.query(this.prisma.sql.public.usuarios.update({ id: userId })
         .where((r, f) => f.eq(r.id, userId)).returning('id').build());
       if (!users[0]) throw new NotFoundException('Usuario no encontrado.');
       const previous = await readInstitutionalBlock(this.prisma, tx, userId);
       if (previous.blocked === blocked) throw new ConflictException('El bloqueo institucional ya está en ese estado.');
-      return writeInstitutionalBlock(this.prisma, tx, userId, previous, blocked, reason, justification, actor);
+      if (blocked) await lockCirculationScope(this.prisma, tx, userId);
+      const result = await writeInstitutionalBlock(this.prisma, tx, userId, previous, blocked, reason, justification, actor);
+      if (blocked) await new PrismaSanctionRepository(this.prisma).cancelReservations(
+        tx, userId, justification, new Date(), undefined, new Date(result.startedAt!),
+      );
+      return result;
     });
   }
 
@@ -358,11 +367,13 @@ export class PrismaUserRepository extends UserRepository {
     userType?: string;
     hasCurrentAffiliation?: boolean;
     institutionalId?: string;
+    name?: string;
     phone?: string;
     page: number;
     limit: number;
   }) {
-    let base = this.prisma.sql.public.usuarios.select(
+    const users = this.prisma.sql.public.usuarios;
+    let base = users.select(
       'id',
       'nombre',
       'tipoUsuario',
@@ -371,28 +382,36 @@ export class PrismaUserRepository extends UserRepository {
       'vinculacionVigente',
       'confianza',
     );
-    if (filters.userType)
-      base = base.where((row, fns) =>
-        fns.eq(row.tipoUsuario, filters.userType!),
-      );
-    if (filters.hasCurrentAffiliation !== undefined)
-      base = base.where((row, fns) =>
-        fns.eq(row.vinculacionVigente, filters.hasCurrentAffiliation!),
-      );
-    if (filters.institutionalId)
-      base = base.where((row, fns) =>
-        fns.eq(row.identificadorInstitucional, filters.institutionalId!),
-      );
-    const rows = await this.runtime().query(
-      base
-        .offset((filters.page - 1) * filters.limit)
-        .limit(filters.limit)
-        .build(),
-    );
-    const total = (await this.runtime().query(base.build())).length;
+    let count = users.select((_row, fns) => ({ total: fns.count() }));
+    const { userType, hasCurrentAffiliation, institutionalId, name } = filters;
+    // El modelo guarda nombres y apellidos en la misma columna. Los comodines
+    // introducidos por el usuario se buscan literalmente en el patrón enlazado.
+    const pattern = name ? `%${name.replace(/[\\%_]/g, '\\$&')}%` : undefined;
+    if (userType || hasCurrentAffiliation !== undefined || institutionalId || pattern) {
+      const match: Parameters<typeof base.where>[0] = (row, fns) =>
+        fns.and(
+          ...(userType ? [fns.eq(row.tipoUsuario, userType)] : []),
+          ...(hasCurrentAffiliation !== undefined
+            ? [fns.eq(row.vinculacionVigente, hasCurrentAffiliation)] : []),
+          ...(institutionalId ? [fns.eq(row.identificadorInstitucional, institutionalId)] : []),
+          ...(pattern ? [fns.ilike(row.nombre, pattern)] : []),
+        );
+      base = base.where(match);
+      count = count.where(match);
+    }
+    const runtime = this.runtime();
+    const [rows, counts] = await Promise.all([
+      runtime.query(
+        base.orderBy((row) => row.id, { direction: 'asc' })
+          .offset((filters.page - 1) * filters.limit)
+          .limit(filters.limit)
+          .build(),
+      ),
+      runtime.query(count.build()),
+    ]);
     return {
       items: rows.map((row: any) => this.map(row)),
-      total,
+      total: Number(counts[0]?.total ?? 0),
       page: filters.page,
       limit: filters.limit,
     };

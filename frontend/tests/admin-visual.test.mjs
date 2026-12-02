@@ -15,29 +15,92 @@ const resource = inventoryResource(true, { id: 'admin-visual-resource', nombre: 
 const category = { id: 'cat', nombre: 'Electrónicos', tiempoMaximoPrestamoDias: 1, tiempoMaximoPrestamoHoras: 24 }
 beforeEach(() => { testEnvironment(); auth.saveSession(session('ADMINISTRADOR')) })
 
-test('usuarios: conserva filtros exactos, búsqueda local, paginación y no inventa cuentas', async t => {
+test('usuarios: busca en el servidor con debounce, total real, paginación y filtros exactos', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls = []
-  globalThis.fetch = async url => { calls.push(String(url)); return Response.json({ items: [user], total: 41 }) }
+  const fixtures = Array.from({ length: 61 }, (_, index) => ({
+    ...user, id: `fixture-${index}`, institutionalId: `TEST-${index}`, name: index < 40 ? `Persona ${index}` : `Ejemplo Mirador ${index}`,
+  }))
+  globalThis.fetch = async url => {
+    const query = new URL(url, 'http://test.invalid').searchParams
+    calls.push(Object.fromEntries(query))
+    const matches = fixtures.filter(item =>
+      (!query.has('name') || item.name.toLowerCase().includes(query.get('name').toLowerCase())) &&
+      (!query.has('institutionalId') || item.institutionalId === query.get('institutionalId')) &&
+      (!query.has('userType') || item.userType === query.get('userType')))
+    const page = Number(query.get('page')), limit = Number(query.get('limit'))
+    return Response.json({ items: matches.slice((page - 1) * limit, page * limit), total: matches.length, page, limit })
+  }
   const app = mount(Users)
   try {
     await flush()
     assert.equal(findAll(app.root, n => n.tag === 'h1').length, 0)
-    assert.equal(find(app.root, 'a', 'Solicitudes y alta de cuentas').props.to, '/app/registrations')
-    assert.doesNotMatch(text(app.root), /F10|contrato provisional/)
-    assert.equal(calls.length, 1)
-    const inputs = findAll(app.root, n => n.tag === 'input')
-    await model(inputs[0], ' TEST-001 ')
-    assert.equal(calls.length, 1)
+    assert.doesNotMatch(text(app.root), /Solicitudes y alta de cuentas|F10|contrato provisional|Mirador/)
+    assert.match(text(app.root), /Buscar por nombre/)
+    const [idInput, nameInput] = findAll(app.root, n => n.tag === 'input')
+    const next = () => findAll(app.root, n => n.tag === 'button' && n.props['aria-label'] === 'Página siguiente')[0]
+    await model(nameInput, '  mi  ')
     t.mock.timers.tick(300); await flush()
-    assert.ok(calls.at(-1).includes('institutionalId=TEST-001'))
-    await model(inputs[1], 'No coincide')
-    t.mock.timers.tick(300); await flush()
-    assert.match(text(app.root), /No hay coincidencias de nombre en esta página/)
+    assert.equal(calls.length, 1)
+    await event(next(), 'click')
+    assert.equal(calls.at(-1).page, '2')
+    await model(nameInput, '  RAD  ')
+    t.mock.timers.tick(299); await flush()
     assert.equal(calls.length, 2)
-    await event(findAll(app.root, n => n.tag === 'button' && n.props['aria-label'] === 'Página siguiente')[0], 'click')
-    assert.ok(calls.at(-1).includes('page=2'))
+    t.mock.timers.tick(1); await flush()
+    assert.deepEqual(calls.at(-1), { name: 'RAD', page: '1', limit: '20' })
+    assert.match(text(app.root), /Usuarios\s*\(21\).*Ejemplo Mirador 40/s)
+    await event(next(), 'click')
+    assert.equal(calls.at(-1).page, '2')
+    assert.match(text(app.root), /Ejemplo Mirador 60/)
+
+    await model(find(app.root, 'select'), 'ESTUDIANTE')
+    assert.equal(calls.at(-1).page, '1')
+    await model(idInput, ' TEST-45 ')
+    t.mock.timers.tick(300); await flush()
+    const otherFilters = { institutionalId: 'TEST-45', userType: 'ESTUDIANTE', page: '1', limit: '20' }
+    assert.deepEqual(calls.at(-1), { ...otherFilters, name: 'RAD' })
+    assert.match(text(app.root), /Usuarios\s*\(1\)/)
+    await model(nameInput, 'Sin coincidencia')
+    t.mock.timers.tick(300); await flush()
+    assert.match(text(app.root), /Usuarios\s*\(0\).*No hay usuarios que coincidan/s)
+    await model(nameInput, 'ra')
+    assert.deepEqual(calls.at(-1), otherFilters)
+    assert.match(text(app.root), /Ejemplo Mirador 45/)
+    await model(nameInput, 'Mirador')
+    t.mock.timers.tick(300); await flush()
+    await model(nameInput, '')
+    assert.deepEqual(calls.at(-1), otherFilters)
   } finally { app.unmount() }
+})
+
+test('usuarios: no publica respuestas previas y cancela el debounce al desmontar', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls = []
+  globalThis.fetch = (url, { signal }) => new Promise(resolve => calls.push({ url, signal, resolve }))
+  const app = mount(Users)
+  try {
+    const name = findAll(app.root, n => n.tag === 'input' && n.props.type === 'search')[0]
+    const result = name => Response.json({ items: [{ ...user, name }], total: 1, page: 1, limit: 20 })
+    await model(name, 'Gama')
+    assert.equal(calls[0].signal.aborted, true)
+    calls[0].resolve(result('Resultado inicial obsoleto'))
+    await flush()
+    assert.doesNotMatch(text(app.root), /Resultado inicial obsoleto/)
+    t.mock.timers.tick(300); await flush()
+    await model(name, 'Delta')
+    assert.equal(calls[1].signal.aborted, true)
+    t.mock.timers.tick(300); await flush()
+    calls[2].resolve(result('Resultado Delta'))
+    await flush()
+    calls[1].resolve(result('Resultado Gama obsoleto'))
+    await flush()
+    assert.match(text(app.root), /Resultado Delta/)
+    assert.doesNotMatch(text(app.root), /Resultado Gama obsoleto/)
+    await model(name, 'Borrador sin confirmar')
+  } finally { app.unmount() }
+  t.mock.timers.tick(300); await flush()
+  assert.equal(calls.length, 3)
 })
 
 test('cuenta y rol: lectura al abrir el diálogo, permiso confirmado y cambio con accountId', async () => {
