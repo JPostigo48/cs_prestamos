@@ -7,6 +7,7 @@ import { LoanOverdueSynchronizer } from '../src/modules/loans/infrastructure/loa
 import { SchemaCapabilityUnavailableException } from '../src/shared/infrastructure/prisma/schema-capabilities.js';
 import * as noShow from '../src/modules/loans/infrastructure/integration/reservation-no-show.js';
 import { inMemoryPrisma } from './helpers/in-memory-prisma.js';
+import { categoryPolicyFixture } from './helpers/category-policy-fixture.js';
 
 const now = new Date('2026-11-26T12:00:00Z');
 const privateMessage = 'SQL PRIVADO, titular y URL privada';
@@ -26,12 +27,19 @@ describe('H3: monitor de vencimiento de reservas entre páginas, sin DB', () => 
 
   function fixture(total: number) {
     const db = inMemoryPrisma({
-      usuarios: [{ id: 'user', vinculacionVigente: true }],
+      ...categoryPolicyFixture('category'),
+      // El monitor debe observar fallos independientes, no el orden causal de un titular.
+      usuarios: Array.from({ length: total }, (_, n) => ({
+        id: `user-${n}`, vinculacionVigente: true, confianza: '80.00',
+      })),
       reservas: Array.from({ length: total }, (_, n) => ({
-        id: String(n).padStart(4, '0'), usuarioId: 'user', ejemplarId: `copy-${n}`,
+        id: String(n).padStart(4, '0'), usuarioId: `user-${n}`, ejemplarId: `copy-${n}`,
         estado: 'CONFIRMADA', duracionPrestamoHoras: 8,
         fechaSolicitada: null, fechaLimiteRecogida: null,
         fechaRecogida: null, fechaCancelacion: null,
+        configurationSnapshot: {
+          reservationEligibility: { confirmedAt: '2026-11-26T09:00:00Z', affiliation: true, trust: 80 },
+        },
       })),
       ejemplares: Array.from({ length: total }, (_, n) => ({
         id: `copy-${n}`, recursoId: 'resource', estado: 'RESERVADO',
@@ -46,7 +54,9 @@ describe('H3: monitor de vencimiento de reservas entre páginas, sin DB', () => 
     }
     const repository = new PrismaReservationRepository(db as any);
     const service = new ReservationExpiryService(repository);
-    const register = vi.spyOn(noShow, 'registerReservationNoShow').mockResolvedValue(undefined);
+    const register = vi.fn<(...args: Parameters<typeof noShow.prepareReservationNoShow>) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    vi.spyOn(noShow, 'prepareReservationNoShow').mockImplementation(async (...args) => () => register(...args));
     const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     return { db, repository, service, register, warn, log };
@@ -86,7 +96,8 @@ describe('H3: monitor de vencimiento de reservas entre páginas, sin DB', () => 
     const pages = db.calls.filter(p => p.table === 'reservas' && p.operation === 'select' && p.order);
     expect(pages).toHaveLength(14);
     expect(pages.every(p => p.limit === 100)).toBe(true);
-    expect(pages.every(p => p.order?.[0]?.key === 'id' && p.order[0].direction === 'asc')).toBe(true);
+    expect(pages.every(p => p.order?.map(o => `${o.key}:${o.direction}`).join(',') ===
+      'fechaLimiteRecogida:asc,id:asc')).toBe(true);
   });
 
   it.each([100, 101])('%i candidatos: un fallo inicial no se oculta por éxitos posteriores', async total => {

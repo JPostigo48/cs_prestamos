@@ -60,7 +60,7 @@ La [respuesta compartida](../../shared/infrastructure/prisma/schema-capabilities
 es HTTP 503, con statusCode 503, code SCHEMA_CAPABILITY_UNAVAILABLE,
 operation identificando la operación y diagnostic SCHEMA_INCOMPLETE o
 SCHEMA_UNKNOWN. El mensaje es seguro y accionable según el diagnóstico, sin SQL,
-tablas sensibles ni secretos. Los [dos cuerpos JSON exactos](../../../docs/loan-episodes-integration.md:248)
+tablas sensibles ni secretos. Los [dos cuerpos JSON exactos](../../../../docs/architecture/loan-episodes-integration.md:248)
 del proveedor distinguen actualización pendiente de disponibilidad no verificable;
 red y permisos no prueban una actualización pendiente.
 

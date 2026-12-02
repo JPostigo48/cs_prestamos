@@ -33,9 +33,10 @@ export interface SchemaMetadata {
 export async function readSchemaMetadata(
   client: SchemaCapabilityClient,
   runtime: SchemaCapabilityRuntime,
+  inspectedTables: readonly string[] = Object.keys(SCHEMA_COLUMNS),
 ): Promise<SchemaMetadata> {
   const schema = 'public';
-  const tables = JSON.stringify(Object.keys(SCHEMA_COLUMNS));
+  const tables = JSON.stringify(inspectedTables);
   const plan = client.raw.sql`
     WITH relations AS (
       SELECT c.oid, c.relname

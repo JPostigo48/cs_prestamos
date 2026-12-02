@@ -533,17 +533,18 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
     expect(reservation.loanDurationHours).toBe(8);
     const noShow = db.rows('versiones_regla').find(r => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!;
     const expectedSnapshot = { ...snapshot, loanPolicy: { categoryId, termsVersionId: db.rows('versiones_terminos')[0].id }, reservationSettings: { version: 1, pickupWaitMinutes: 30, weeklySchedule: null, timeZone: 'America/Lima' }, reservationNoShow: { termsVersionId: db.rows('versiones_terminos')[0].id, ruleVersionId: noShow.id } };
-    expect(reservation.configurationSnapshot).toEqual(expectedSnapshot);
+    expect(reservation.configurationSnapshot).toMatchObject({ ...expectedSnapshot,
+      reservationEligibility: { affiliation: true, trust: 80, confirmedAt: expect.any(String) } });
     await inventory.updateLoanPolicy(resourceId, 3);
     await inventory.replaceAccessories(resourceId, []);
     const picked = await pickupAt(reservation.id, requestedAt);
-    expect(picked.loan.configurationSnapshot).toEqual(expectedSnapshot);
+    expect(picked.loan.configurationSnapshot).toEqual(reservation.configurationSnapshot);
     expect(picked.loan.endsAt.getTime() - picked.loan.startsAt.getTime()).toBe(
       8 * 3600000,
     );
     expect(
       (await loans.findById(picked.loan.id))?.configurationSnapshot,
-    ).toEqual(expectedSnapshot);
+    ).toEqual(reservation.configurationSnapshot);
     const writes = db.calls.filter((p) => p.operation === 'update');
     expect(writes.some((p) => p.table === 'recursos')).toBe(true);
     expect(db.calls.some((p) => p.text?.includes('public.categorias_recurso') && p.text.includes('FOR SHARE'))).toBe(true);
@@ -641,7 +642,8 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
     vi.setSystemTime(start);
     const competing = db.rows('reservas')[1];
     const version = db.rows('versiones_regla').find(r => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!;
-    competing.configurationSnapshot = { reservationNoShow: { termsVersionId: db.rows('versiones_terminos')[0].id, ruleVersionId: version.id } };
+    competing.configurationSnapshot = { reservationEligibility: { confirmedAt: new Date(start - 1000).toISOString(), affiliation: true, trust: 80 },
+      reservationNoShow: { termsVersionId: db.rows('versiones_terminos')[0].id, ruleVersionId: version.id } };
     competing.fechaLimiteRecogida = Temporal.Instant.fromEpochMilliseconds(start + 10_000);
     db.rows('ejemplares')[1].estado = 'RESERVADO';
     const runtime = db.client.runtime();
@@ -691,7 +693,8 @@ describe('F08/F09/F14 HTTP + production repositories, isolated SQL/transactions 
     const deadline = new Date(Date.now() + 60_000);
     const row = db.rows('reservas')[1];
     const version = db.rows('versiones_regla').find(r => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!;
-    row.configurationSnapshot = { reservationNoShow: { termsVersionId: db.rows('versiones_terminos')[0].id, ruleVersionId: version.id } };
+    row.configurationSnapshot = { reservationEligibility: { confirmedAt: new Date(Date.now() - 1000).toISOString(), affiliation: true, trust: 80 },
+      reservationNoShow: { termsVersionId: db.rows('versiones_terminos')[0].id, ruleVersionId: version.id } };
     db.rows('usuarios').find(r => r.id === otherUser)!.confianza = '80.00';
     row.fechaLimiteRecogida = Temporal.Instant.from(deadline.toISOString());
     db.rows('ejemplares')[1].estado = 'RESERVADO';

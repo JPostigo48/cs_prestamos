@@ -43,6 +43,8 @@ export interface CopyLoanSnapshot {
   reservationNoShow?: { termsVersionId: string; ruleVersionId: string };
   /** Referencia común inmutable de mora, daño, pérdida y recompensa. */
   loanPolicy?: { termsVersionId: string; categoryId: string };
+  /** Evidencia de elegibilidad al confirmar, solo para reservas nuevas. */
+  reservationEligibility?: { confirmedAt: string; affiliation: true; trust: number };
 }
 
 export const normalizeAccessoryName = (name: string): string =>

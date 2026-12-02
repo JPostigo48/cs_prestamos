@@ -31,6 +31,8 @@ import { lockCirculationScope } from '../../../../loans/infrastructure/integrati
 
 export type EpisodeActor = AuditActor | { process: string };
 export interface SynchronizeLoanEpisodes {
+  /** Reconciliar una reserva vencida no cancela retrospectivamente por una falta posterior. */
+  skipReservationCancellation?: boolean;
   userId: string;
   loanId: string;
   actor: EpisodeActor;
@@ -287,7 +289,7 @@ export class LoanEpisodeEngine {
         result.sanctionIds.push(applied.sanctionId);
       result.resultingTrust = applied.balance;
     }
-    result.cancelledReservationIds = await new PrismaSanctionRepository(
+    result.cancelledReservationIds = data.skipReservationCancellation ? [] : await new PrismaSanctionRepository(
         this.prisma,
       ).cancelReservations(
         tx,

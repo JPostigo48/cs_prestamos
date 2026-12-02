@@ -286,6 +286,7 @@ export class LoanOverdueSynchronizer {
     tx: RulesTransaction,
     userId: string,
     loanId: string,
+    skipReservationCancellation = false,
   ) {
     // Capturar el reloj DESPUÉS de ambos bloqueos. El motor repite el mismo orden.
     await tx.query(
@@ -303,6 +304,7 @@ export class LoanOverdueSynchronizer {
         loanId,
         source: 'AUTOMATION',
         actor: { process: 'loan-overdue-synchronizer' },
+        skipReservationCancellation,
       },
       new Date(),
     );
@@ -360,6 +362,7 @@ export class LoanOverdueSynchronizer {
   async recheckLocked(
     tx: RulesTransaction,
     userId: string,
+    cancelReservations = true,
   ): Promise<ConflictException | ServiceUnavailableException | null> {
     await assertLoanSchema(this.prisma, SANCTION_OPERATION_SCHEMA, 'loans.synchronizeOverdue', tx);
     const at = new Date();
@@ -371,9 +374,9 @@ export class LoanOverdueSynchronizer {
         this.due(at, USER_PAGE_SIZE, after, userId).build(),
       );
       for (const row of rows) {
-        const result = await this.synchronizePending(tx, userId, row.id, work);
+        const result = await this.synchronizePending(tx, userId, row.id, work, !cancelReservations);
         if (result === 'PENDING') {
-          await this.cancelRestricted(tx, userId, new Date());
+          if (cancelReservations) await this.cancelRestricted(tx, userId, new Date());
           // Devolver, no lanzar: el coordinador confirma los ajustes anteriores.
           return this.pendingError();
         }
@@ -382,7 +385,7 @@ export class LoanOverdueSynchronizer {
       }
       hasMore = rows.length === USER_PAGE_SIZE;
     } while (hasMore);
-    return this.cancelRestricted(tx, userId, new Date());
+    return cancelReservations ? this.cancelRestricted(tx, userId, new Date()) : null;
   }
 
   private pendingError() {
@@ -396,11 +399,12 @@ export class LoanOverdueSynchronizer {
     userId: string,
     loanId: string,
     work: number,
+    skipReservationCancellation = false,
   ): Promise<'SETTLED' | 'APPLIED' | 'PENDING'> {
     if (!(await this.hasPending(tx, userId, loanId, new Date())))
       return 'SETTLED';
     if (work >= USER_WORK_LIMIT) return 'PENDING';
-    await this.synchronizeLockedLoan(tx, userId, loanId);
+    await this.synchronizeLockedLoan(tx, userId, loanId, skipReservationCancellation);
     return 'APPLIED';
   }
 

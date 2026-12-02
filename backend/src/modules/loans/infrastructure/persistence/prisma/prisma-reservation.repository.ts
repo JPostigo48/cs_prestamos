@@ -1,8 +1,9 @@
 import { lockPublishedLoanPolicy } from '../../../../../shared/infrastructure/prisma/lock-loan-inventory.js';
 import { PrismaTermsRepository } from '../../../../rules/infrastructure/persistence/prisma/prisma-terms.repository.js';
 import { OfficialPolicyContext } from '../../integration/official-policy-context.js';
-import type { RulesTransaction } from '../../../../rules/infrastructure/persistence/prisma/historical-loan-policy.reader.js';
+import { HistoricalLoanConflict, type RulesTransaction } from '../../../../rules/infrastructure/persistence/prisma/historical-loan-policy.reader.js';
 import { copyTrustAllowed } from '../../integration/loan-trust-access.js';
+import type { CopyLoanSnapshot } from '../../../../inventory/domain/entities/resource-configuration.js';
 import { releaseReservedCopy } from '../../integration/release-reserved-copy.js';
 import {
   ConflictException,
@@ -40,21 +41,36 @@ import {
   calculatePickupDeadline,
   INSTITUTION_TIME_ZONE,
 } from '../../../../system/domain/reservation-settings.js';
-import { registerReservationNoShow } from '../../integration/reservation-no-show.js';
+import {
+  hasAccreditedReservationNoShow,
+  prepareReservationNoShow,
+  ReservationNoShowHistoricalConflict,
+} from '../../integration/reservation-no-show.js';
 import { LoanJobMonitor } from '../../loan-job-monitor.js';
 import { SchemaCapabilityUnavailableException } from '../../../../../shared/infrastructure/prisma/schema-capabilities.js';
 import { assertLoanSchema, loanFailureDiagnostic, scopedLoanTransaction, SANCTION_OPERATION_SCHEMA } from '../../loan-schema.js';
 import { lockCirculationScope, lockCirculationUser } from '../../integration/loan-operation-scope.js';
 import { readInstitutionalBlock } from '../../../../users/infrastructure/persistence/prisma/institutional-block.js';
+import { hadSanctionAt } from '../../../../rules/infrastructure/persistence/prisma/effective-user-restriction.js';
 import { lockLoanAdministration, LoanScopeChangedError } from '../../../../../shared/infrastructure/prisma/lock-granular-loan-scope.js';
 
 class PendingCopyExpiry extends Error {
   constructor(readonly reservationId: string) { super('Vencimiento de otra reserva antes de reservar.'); }
 }
 
+type ExpirableReservation = {
+  id: string;
+  usuarioId: string;
+  ejemplarId: string;
+  estado: string;
+  fechaLimiteRecogida: Temporal.Instant;
+  configurationSnapshot: unknown;
+  createdAt: unknown;
+};
+
 @Injectable()
 export class PrismaReservationRepository implements ReservationRepository {
-  private expiryAfter: string | null = null;
+  private expiryAfter: { id: string; due: Temporal.Instant } | null = null;
   private expiryTraversalFailed = false;
   private readonly logger = new Logger(PrismaReservationRepository.name);
   private readonly expiryMonitor = LoanJobMonitor.forOwner(this, this.logger);
@@ -249,7 +265,7 @@ export class PrismaReservationRepository implements ReservationRepository {
           this.prisma.sql.public.usuarios
             .update({ id: data.userId })
             .where((row, fns) => fns.eq(row.id, data.userId))
-            .returning('id', 'tipoUsuario', 'vinculacionVigente')
+            .returning('id', 'tipoUsuario', 'vinculacionVigente', 'confianza')
             .build(),
         );
         if (!users[0])
@@ -350,7 +366,11 @@ export class PrismaReservationRepository implements ReservationRepository {
                 fechaLimiteRecogida: this.instant(pickupDeadline),
                 duracionPrestamoHoras: snapshot.policy.effectiveDurationHours,
                 configurationSnapshot: {
-                  ...snapshot,
+                   ...snapshot,
+                   reservationEligibility: {
+                     confirmedAt: new Date().toISOString(), affiliation: true,
+                     trust: Number(users[0].confianza),
+                   },
                   reservationSettings: {
                     version: settings.version,
                     pickupWaitMinutes: settings.pickupWaitMinutes,
@@ -457,6 +477,9 @@ export class PrismaReservationRepository implements ReservationRepository {
       if (current.estado !== 'CONFIRMADA')
         throw new ConflictException('La reserva ya no está disponible para recogida.');
       reservation = current;
+      const observedAt = new Date();
+      if (instantToDate(reservation.fechaLimiteRecogida) < observedAt)
+        return this.refuseExpired(tx, reservation, observedAt);
       const users = await tx.query(
         this.prisma.sql.public.usuarios
           .update({ id: reservation.usuarioId })
@@ -471,12 +494,9 @@ export class PrismaReservationRepository implements ReservationRepository {
         reservation.usuarioId,
       );
       if (eligibilityError) return { error: eligibilityError };
-      // El reloj se vuelve a capturar bajo el bloqueo del titular. El UPDATE
-      // condicional en expireLocked revalida estado y vencimiento en la misma tx.
-      if (instantToDate(reservation.fechaLimiteRecogida) < new Date()) {
-        const expired = await this.expireLocked(tx, reservation, new Date());
-        return { error: new ConflictException(expired ? 'La ventana de recogida venció.' : 'La reserva ya fue procesada.') };
-      }
+      const recheckedAt = new Date();
+      if (instantToDate(reservation.fechaLimiteRecogida) < recheckedAt)
+        return this.refuseExpired(tx, reservation, recheckedAt);
       if (users[0].vinculacionVigente !== true)
         return { error: new ConflictException('El usuario no es elegible para préstamos.') };
       if ((await readInstitutionalBlock(this.prisma, tx, reservation.usuarioId)).blocked)
@@ -512,12 +532,8 @@ export class PrismaReservationRepository implements ReservationRepository {
         throw error;
       }
       pickedUpAt = new Date();
-      if (pickedUpAt > instantToDate(reservation.fechaLimiteRecogida)) {
-        await this.expireLocked(tx, reservation, pickedUpAt);
-        return {
-          error: new ConflictException('La ventana de recogida venció.'),
-        };
-      }
+      if (pickedUpAt > instantToDate(reservation.fechaLimiteRecogida))
+        return this.refuseExpired(tx, reservation, pickedUpAt);
       if (pickedUpAt < instantToDate(reservation.fechaSolicitada))
         return {
           error: new ConflictException(
@@ -668,6 +684,9 @@ export class PrismaReservationRepository implements ReservationRepository {
       const current = (await tx.query(this.select().where((r, f) => f.eq(r.id, data.reservationId)).limit(1).build()))[0];
       if (!current || current.usuarioId !== initial.usuarioId || current.ejemplarId !== initial.ejemplarId)
         throw new LoanScopeChangedError();
+      const observedAt = new Date();
+      if (current.estado === 'CONFIRMADA' && instantToDate(current.fechaLimiteRecogida) < observedAt)
+        return this.refuseExpired(tx, current, observedAt);
       const eligibilityError = await this.overdue.recheckLocked(
         tx,
         initial.usuarioId,
@@ -695,12 +714,8 @@ export class PrismaReservationRepository implements ReservationRepository {
           .build(),
       );
       data = { ...data, cancelledAt: new Date() };
-      if (data.cancelledAt > instantToDate(locked.fechaLimiteRecogida)) {
-        await this.expireLocked(tx, initial, data.cancelledAt);
-        return {
-          error: new ConflictException('La ventana de recogida venció.'),
-        };
-      }
+      if (data.cancelledAt > instantToDate(locked.fechaLimiteRecogida))
+        return this.refuseExpired(tx, current, data.cancelledAt);
       const rows = await tx.query(
         this.prisma.sql.public.reservas
           .update({
@@ -744,10 +759,13 @@ export class PrismaReservationRepository implements ReservationRepository {
       let query = this.select()
         .where((r, f) => f.eq(r.estado, 'CONFIRMADA'))
         .where((r, f) => f.lt(r.fechaLimiteRecogida, this.instant(at)));
-      if (this.expiryAfter)
-        query = query.where((r, f) => f.gt(r.id, this.expiryAfter!));
+      if (this.expiryAfter) query = query.where((r, f) => f.or(
+        f.gt(r.fechaLimiteRecogida, this.expiryAfter!.due),
+        f.and(f.eq(r.fechaLimiteRecogida, this.expiryAfter!.due), f.gt(r.id, this.expiryAfter!.id)),
+      ));
       const candidates = await this.runtime().query(
         query
+          .orderBy((r) => r.fechaLimiteRecogida, { direction: 'asc' })
           .orderBy((r) => r.id, { direction: 'asc' })
           .limit(100)
           .build(),
@@ -756,7 +774,7 @@ export class PrismaReservationRepository implements ReservationRepository {
       for (const candidate of candidates) {
         // Avanzar incluso si la unidad no tiene política resoluble. Se reintenta
         // en la siguiente vuelta del cursor, nunca ocupa permanentemente el lote.
-        this.expiryAfter = candidate.id;
+        this.expiryAfter = { id: candidate.id, due: candidate.fechaLimiteRecogida };
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
             // Confirmar consecuencias antes de reclamar VENCIDA: nunca fabricar no-show
@@ -805,19 +823,23 @@ export class PrismaReservationRepository implements ReservationRepository {
   ): Promise<void> {
     // Releer después de cada unidad: una sanción puede cancelar otras reservas.
     // El cursor evita repetir una candidata que dejó de ser procesable.
-    let after: string | null = null;
+    let after: { id: string; due: Temporal.Instant } | null = null;
     while (true) {
-      let query = this.prisma.sql.public.reservas.select('id')
+      let query = this.prisma.sql.public.reservas.select('id', 'fechaLimiteRecogida')
         .where((r, f) => f.eq(r.estado, 'CONFIRMADA'))
         .where((r, f) => f.lt(r.fechaLimiteRecogida, this.instant(at)))
         .where((r, f) => f.eq(r[field], id));
-      if (after) query = query.where((r, f) => f.gt(r.id, after!));
+      if (after) query = query.where((r, f) => f.or(
+        f.gt(r.fechaLimiteRecogida, after!.due),
+        f.and(f.eq(r.fechaLimiteRecogida, after!.due), f.gt(r.id, after!.id)),
+      ));
       const rows = await this.runtime().query(
-        query.orderBy((r) => r.id, { direction: 'asc' }).limit(1).build(),
+        query.orderBy((r) => r.fechaLimiteRecogida, { direction: 'asc' })
+          .orderBy((r) => r.id, { direction: 'asc' }).limit(1).build(),
       );
       if (!rows[0]) return;
-      after = rows[0].id;
-      await this.expireById(after, at);
+      after = { id: rows[0].id, due: rows[0].fechaLimiteRecogida };
+      await this.expireById(after.id, at);
     }
   }
 
@@ -850,39 +872,125 @@ export class PrismaReservationRepository implements ReservationRepository {
       const current = (await tx.query(this.select().where((r, f) => f.eq(r.id, reservationId)).limit(1).build()))[0];
       if (!current || current.usuarioId !== candidate.usuarioId || current.ejemplarId !== snapshot.ejemplarId)
         throw new LoanScopeChangedError();
-      const eligibilityError = await this.overdue.recheckLocked(tx, candidate.usuarioId);
-      if (eligibilityError) return { error: eligibilityError, expired: null };
-      return { error: null, expired: await this.expireLocked(tx, candidate, at) };
+      return this.expireLocked(tx, current, at);
     });
-    if (result.error) {
-      // Una sanción propia puede cancelar B antes de producir no-show; A puede
-      // competir solo si B dejó de estar CONFIRMADA. Un 503 nunca habilita A.
-      if (!(result.error instanceof ConflictException)) throw result.error;
-      const stillConfirmed = await this.runtime().query(
-        this.prisma.sql.public.reservas.select('id')
-          .where((r, f) => f.eq(r.id, reservationId))
-          .where((r, f) => f.eq(r.estado, 'CONFIRMADA'))
-          .limit(1).build(),
-      );
-      if (stillConfirmed[0]) throw result.error;
-    }
+    if (result.error) throw result.error;
     return result.expired;
   }
 
-  /** La reclamación, liberación y no-show se confirman o revierten juntos. */
+  private async refuseExpired(tx: RulesTransaction, current: ExpirableReservation, at: Date) {
+    const { error } = await this.expireLocked(tx, current, at);
+    return { error: error ?? new ConflictException('La ventana de recogida venció.') };
+  }
+
+  private async historicalEligibilityConflict(tx: RulesTransaction, current: ExpirableReservation) {
+    const { id, usuarioId, ejemplarId, fechaLimiteRecogida } = current;
+    const due = instantToDate(fechaLimiteRecogida).getTime();
+    const evidence = (current.configurationSnapshot as CopyLoanSnapshot | null)?.reservationEligibility;
+    if (!evidence || evidence.affiliation !== true || !Number.isFinite(evidence.trust) ||
+      !Number.isFinite(Date.parse(evidence.confirmedAt)) || Date.parse(evidence.confirmedAt) > due)
+      return 'NO_SHOW_ELIGIBILITY_EVIDENCE_MISSING';
+
+    // Estado actual favorable no demuestra elegibilidad al plazo tras cambios no reconstruibles.
+    const laterChanges = await tx.query(this.prisma.sql.public.auditorias_usuario
+      .select('accion', 'datosNuevos').where((r, f) => f.eq(r.usuarioId, usuarioId))
+      .where((r, f) => f.gt(r.fecha, fechaLimiteRecogida))
+      .where((r, f) => f.in(r.accion, [
+        'VINCULACION_ACTUALIZADA', 'USUARIO_ACTUALIZADO', 'SUSPENSION_REGISTRADA',
+        'SANCION_ABSUELTA', 'INCUMPLIMIENTO_REGISTRADO', 'CONFIANZA_ACTUALIZADA',
+      ])).build());
+    const noShowIds = laterChanges.map(change => {
+      if (change.accion !== 'CONFIANZA_ACTUALIZADA') return null;
+      try {
+        const parsed = JSON.parse(change.datosNuevos ?? 'null') as { reservationId?: unknown } | null;
+        return typeof parsed?.reservationId === 'string' ? parsed.reservationId : null;
+      } catch { return null; }
+    });
+    const knownIds = noShowIds.filter(previousId => previousId !== null);
+    if (knownIds.length !== noShowIds.length) return 'NO_SHOW_ELIGIBILITY_UNDETERMINED';
+    if (knownIds.length) {
+      const settledBefore = await tx.query(this.prisma.sql.public.reservas.select('id')
+        .where((r, f) => f.eq(r.usuarioId, usuarioId))
+        .where((r, f) => f.eq(r.estado, 'VENCIDA'))
+        .where((r, f) => f.in(r.id, [...new Set(knownIds)]))
+        .where((r, f) => f.or(f.lt(r.fechaLimiteRecogida, fechaLimiteRecogida),
+          f.and(f.eq(r.fechaLimiteRecogida, fechaLimiteRecogida), f.lt(r.id, id)))).build());
+      const antecedents = new Set(settledBefore.map(row => row.id));
+      if (knownIds.some(previousId => !antecedents.has(previousId))) return 'NO_SHOW_ELIGIBILITY_UNDETERMINED';
+    }
+    const [user] = await tx.query(this.prisma.sql.public.usuarios.select('vinculacionVigente')
+      .where((r, f) => f.eq(r.id, usuarioId)).limit(1).build());
+    return user?.vinculacionVigente === true &&
+      await copyTrustAllowed(this.prisma, tx, usuarioId, ejemplarId) === true
+      ? null : 'NO_SHOW_ELIGIBILITY_UNDETERMINED';
+  }
+
+  /** Bajo los mismos locks: transición y liberación; sanción solo si acreditable. */
   private async expireLocked(
     tx: RulesTransaction,
-    candidate: { id: string },
+    current: ExpirableReservation,
     at: Date,
   ) {
+    const { id, usuarioId, fechaLimiteRecogida } = current;
+    const dueAt = instantToDate(fechaLimiteRecogida);
+    if (current.estado !== 'CONFIRMADA' || dueAt >= at) return { error: null, expired: null };
+
+    let status: 'VENCIDA' | 'CANCELADA' = 'VENCIDA';
+    let reason = 'Ventana de recogida vencida';
+    let diagnostic: string | null = null;
+    let applyNoShow: Awaited<ReturnType<typeof prepareReservationNoShow>> | undefined;
+    try {
+      if (!(await hasAccreditedReservationNoShow(this.prisma, tx, current))) {
+        // Ante una falta ya registrada no cambiar el estado a CANCELADA: se perdería
+        // de la ventana causal, aunque sus efectos persistidos siguieran existiendo.
+        if (await hadSanctionAt(this.prisma, tx, usuarioId, dueAt) ||
+          (await readInstitutionalBlock(this.prisma, tx, usuarioId, dueAt)).blocked) {
+          status = 'CANCELADA';
+          reason = 'Impedimento acreditado al plazo de recogida; sin inasistencia';
+        } else {
+          diagnostic = await this.historicalEligibilityConflict(tx, current);
+          if (!diagnostic) {
+            const [prior] = await tx.query(this.prisma.sql.public.reservas.select('id')
+              .where((r, f) => f.eq(r.usuarioId, usuarioId))
+              .where((r, f) => f.eq(r.estado, 'CONFIRMADA'))
+              .where((r, f) => f.or(f.lt(r.fechaLimiteRecogida, fechaLimiteRecogida),
+                f.and(f.eq(r.fechaLimiteRecogida, fechaLimiteRecogida), f.lt(r.id, id))))
+              .limit(1).build());
+            if (prior) return {
+              error: new ServiceUnavailableException('Existe una reserva anterior pendiente; procesar por vencimiento e ID antes de clasificar.'),
+              expired: null,
+            };
+            applyNoShow = await prepareReservationNoShow(this.prisma, tx, current, dueAt);
+          }
+        }
+      }
+    } catch (error) {
+      // Solo conflictos históricos de lectura, antes de cualquier escritura disciplinaria.
+      if (!(error instanceof ReservationNoShowHistoricalConflict)) throw error;
+      diagnostic = error.diagnostic;
+    }
+    if (applyNoShow) {
+      // Sin cancelaciones retroactivas por restricciones iniciadas después del hecho.
+      try {
+        const error = await this.overdue.recheckLocked(tx, usuarioId, false);
+        if (error) return { error, expired: null };
+      } catch (error) {
+        // El lector histórico falla antes de aplicar ajustes a ese préstamo.
+        // No clasificar la reserva con la mora del titular indeterminada.
+        if (!(error instanceof HistoricalLoanConflict)) throw error;
+        diagnostic = error.diagnostic;
+        applyNoShow = undefined;
+      }
+    }
+    if (diagnostic) reason = `Ventana de recogida vencida; inasistencia no acreditable (${diagnostic})`;
     const rows = await tx.query(
       this.prisma.sql.public.reservas
         .update({
-          estado: 'VENCIDA',
+          estado: status,
           fechaCancelacion: this.instant(at),
-          motivoCancelacion: 'Ventana de recogida vencida',
+          motivoCancelacion: reason,
         })
-        .where((row, fns) => fns.eq(row.id, candidate.id))
+        .where((row, fns) => fns.eq(row.id, id))
         .where((row, fns) => fns.eq(row.estado, 'CONFIRMADA'))
         .where((row, fns) => fns.lt(row.fechaLimiteRecogida, this.instant(at)))
         .returning(
@@ -902,10 +1010,10 @@ export class PrismaReservationRepository implements ReservationRepository {
         .build(),
     );
     const row = rows[0];
-    if (!row) return null; // Otro worker, recogida o cancelación ya la procesó.
+    if (!row) return { error: null, expired: null }; // Ya procesada.
     await releaseReservedCopy(this.prisma, tx, row.ejemplarId);
-    await registerReservationNoShow(this.prisma, tx, row, at);
+    await applyNoShow?.();
     this.prisma.recordDeadline?.(tx, 'reservation', row.id);
-    return this.map(row);
+    return { error: null, expired: status === 'VENCIDA' ? this.map(row) : null };
   }
 }

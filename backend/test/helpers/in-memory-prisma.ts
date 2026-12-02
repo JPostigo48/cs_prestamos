@@ -13,6 +13,9 @@ const comparable = (value: any): string | number =>
     : value instanceof Date
       ? value.getTime()
       : String(value);
+const equal = (left: any, right: any): boolean =>
+  left === right || (typeof left?.epochNanoseconds === 'bigint' &&
+    left.epochNanoseconds === right?.epochNanoseconds);
 type Plan = {
   table: string;
   operation: string;
@@ -48,15 +51,19 @@ export function inMemoryPrisma(initial: Record<string, Row[]> = {}) {
           ...plan.predicates,
           predicate(new Proxy({}, { get: (_target, key) => key }), {
             eq: (key: string, value: unknown) => (row: Row) =>
-              row[key] === value,
+              equal(row[key], value),
             ne: (key: string, value: unknown) => (row: Row) =>
-              row[key] !== value,
+              !equal(row[key], value),
             in: (key: string, values: unknown[]) => (row: Row) =>
               values.includes(row[key]),
             and:
               (...predicates: Predicate[]) =>
               (row: Row) =>
                 predicates.every((p) => p(row)),
+            or:
+              (...predicates: Predicate[]) =>
+              (row: Row) =>
+                predicates.some((p) => p(row)),
             lt: (key: string, value: any) => (row: Row) =>
               comparable(row[key]) < comparable(value),
             gt: (key: string, value: any) => (row: Row) =>

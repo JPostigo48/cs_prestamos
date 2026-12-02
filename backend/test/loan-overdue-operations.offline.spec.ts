@@ -213,24 +213,24 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
     },
   );
 
-  it('vencer cancela primero por restricción; repetir no genera NO_SHOW ni otro descuento', async () => {
+  it('mora registrada después del plazo no cancela retroactivamente una inasistencia ya causada', async () => {
     const { db, reservations } = overdueFixture();
     db.rows('reservas')[0]!.fechaLimiteRecogida = overdueInstant(
       new Date(overdueNow.getTime() - 1),
     );
+    expect((await reservations.expire(overdueNow)).map(r => r.id)).toEqual(['reservation']);
     expect(await reservations.expire(overdueNow)).toEqual([]);
-    expect(await reservations.expire(overdueNow)).toEqual([]);
-    expect(db.rows('reservas')[0]!.estado).toBe('CANCELADA');
-    expect(db.rows('incumplimientos')).toHaveLength(1);
-    expect(db.rows('incumplimientos')[0]!.origen).toBe('MORA');
-    expect(db.rows('usuarios')[0]!.confianza).toBe('60.00');
+    expect(db.rows('reservas')[0]!.estado).toBe('VENCIDA');
+    expect(db.rows('incumplimientos')).toHaveLength(2);
+    expect(db.rows('incumplimientos').map(r => r.origen)).toContain('MORA');
+    expect(db.rows('usuarios')[0]!.confianza).toBe('58.00');
     expect(
       db.calls.some(
         (p) =>
           p.table === 'reservas' &&
           p.operation === 'update' &&
           !Array.isArray(p.data) &&
-          p.data?.estado === 'VENCIDA',
+          p.data?.estado === 'CANCELADA',
       ),
     ).toBe(false);
   });
@@ -357,15 +357,15 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
     expect(results[0]!.status).toBe('rejected');
     expect(results[1]!.status).toBe('fulfilled');
     expect(db.rows('prestamos')).toHaveLength(1);
-    expect(db.rows('incumplimientos')).toHaveLength(1);
-    expect(db.rows('reservas')[0]!.estado).toBe('CANCELADA');
-    expect(db.rows('usuarios')[0]!.confianza).toBe('60.00');
+    expect(db.rows('incumplimientos')).toHaveLength(2);
+    expect(db.rows('reservas')[0]!.estado).toBe('VENCIDA');
+    expect(db.rows('usuarios')[0]!.confianza).toBe('58.00');
     const claims = db.calls.filter(
       (p) => p.table === 'reservas' && p.operation === 'update',
     );
     expect(
       claims.every(
-        (p) => !Array.isArray(p.data) && p.data?.estado === 'CANCELADA',
+        (p) => !Array.isArray(p.data) && p.data?.estado === 'VENCIDA',
       ),
     ).toBe(true);
   });
@@ -564,7 +564,7 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
   });
 
   it.each(['ESTUDIANTE', 'DOCENTE'])(
-    'procesa B vencida sobre el ejemplar solicitado antes de autorizar A %s, sin sancionar A',
+    'procesa B vencida antes de autorizar A %s, sin cancelar su inasistencia por mora posterior ni sancionar A',
     async (type) => {
       const { db, reservations } = overdueFixture(type);
       db.rows('usuarios').push({ ...db.rows('usuarios')[0]!, id: 'b' });
@@ -581,10 +581,10 @@ describe('reevaluación antes de reservar/recoger/vencer, dobles sin garantías 
         requestedAt: new Date(overdueNow.getTime() + 3_600_000),
       });
       expect(created.userId).toBe('user');
-      expect(db.rows('reservas')[0]!.estado).toBe('CANCELADA');
+      expect(db.rows('reservas')[0]!.estado).toBe('VENCIDA');
       expect(db.rows('incumplimientos').every((r) => r.usuarioId !== 'user')).toBe(true);
       expect(db.rows('ajustes_incumplimiento')).toHaveLength(3);
-      expect(db.rows('reservas').some((r) => r.estado === 'VENCIDA')).toBe(false);
+      expect(db.rows('reservas').filter((r) => r.estado === 'VENCIDA')).toHaveLength(1);
     },
   );
 

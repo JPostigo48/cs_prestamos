@@ -42,7 +42,7 @@ export async function releaseReservedCopy(
     prisma.sql.public.prestamos
       .select('id')
       .where((r, f) => f.eq(r.ejemplarId, copyId))
-      .where((r, f) => f.eq(r.estado, 'ACTIVO'))
+      .where((r, f) => f.in(r.estado, ['ACTIVO', 'PLANIFICADO']))
       .limit(1)
       .build(),
   );

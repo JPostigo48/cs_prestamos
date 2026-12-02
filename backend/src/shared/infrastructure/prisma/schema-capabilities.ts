@@ -189,12 +189,14 @@ export class SchemaCapabilities {
   }
 
   /** Fail closed before jobs and HTTP; never infer a mismatch from a failed read. */
-  preflight(): Promise<KnownSchemaCapabilities> {
+  preflight(runtime?: SchemaCapabilityRuntime): Promise<KnownSchemaCapabilities> {
+    // El mantenimiento bajo locks debe inspeccionar en su propia sesión, sin snapshot global.
+    if (runtime) return this.verifyStartup(runtime);
     return (this.startup ??= this.verifyStartup());
   }
 
-  private async verifyStartup(): Promise<KnownSchemaCapabilities> {
-    const inspected = await this.snapshot();
+  private async verifyStartup(runtime?: SchemaCapabilityRuntime): Promise<KnownSchemaCapabilities> {
+    const inspected = runtime ? await this.inspect(runtime) : await this.snapshot();
     if (inspected.status === 'unknown') {
       const error = new SchemaCapabilityUnavailableException('startup', 'SCHEMA_UNKNOWN');
       error.message = 'SCHEMA_UNKNOWN: METADATA_UNAVAILABLE';
@@ -266,10 +268,10 @@ export class SchemaCapabilities {
     return snapshot;
   }
 
-  private async inspect(): Promise<SchemaCapabilitySnapshot> {
+  private async inspect(runtime?: SchemaCapabilityRuntime): Promise<SchemaCapabilitySnapshot> {
     try {
       return evaluate(
-        await readSchemaMetadata(this.client, this.client.runtime()),
+        await readSchemaMetadata(this.client, runtime ?? this.client.runtime()),
         this.now(),
       );
     } catch {

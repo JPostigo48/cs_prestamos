@@ -3,6 +3,7 @@ import { Temporal } from 'temporal-polyfill/full';
 import { PrismaReservationRepository } from './prisma-reservation.repository.js';
 import { ConflictException } from '@nestjs/common';
 import { inMemoryPrisma } from '../../../../../../test/helpers/in-memory-prisma.js';
+import { categoryPolicyFixture } from '../../../../../../test/helpers/category-policy-fixture.js';
 import * as noShow from '../../integration/reservation-no-show.js';
 
 describe('PrismaReservationRepository', () => {
@@ -61,12 +62,15 @@ describe('PrismaReservationRepository', () => {
       fechaCancelacion: null,
       estado: 'CONFIRMADA',
       motivoCancelacion: null,
+      configurationSnapshot: {
+        reservationEligibility: { confirmedAt: '2026-10-21T09:00:00Z', affiliation: true, trust: 80 },
+      },
     };
-    const register = vi
-      .spyOn(noShow, 'registerReservationNoShow')
-      .mockResolvedValue(undefined);
+    const register = vi.fn(async () => undefined);
+    const prepare = vi.spyOn(noShow, 'prepareReservationNoShow').mockResolvedValue(register);
     const db = inMemoryPrisma({
-      usuarios: [{ id: 'user-1', vinculacionVigente: true }],
+      ...categoryPolicyFixture('category'),
+      usuarios: [{ id: 'user-1', vinculacionVigente: true, confianza: '80.00' }],
       reservas: [{ ...row, fechaSolicitada: null, fechaLimiteRecogida: null }],
       ejemplares: [{ id: 'copy-1', recursoId: 'resource', estado: 'RESERVADO', condicionFisica: 'APTO', habilitado: true }],
       recursos: [{ id: 'resource', categoriaId: 'category', activo: true }],
@@ -100,12 +104,13 @@ describe('PrismaReservationRepository', () => {
       'ejemplares',
     ]);
     expect(db.rows('ejemplares')[0].estado).toBe('DISPONIBLE');
-    expect(register).toHaveBeenCalledExactlyOnceWith(
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(
       db,
       db.client.runtime(),
-      expect.objectContaining({ id: row.id, estado: 'VENCIDA' }),
-      new Date('2026-10-21T10:31:00.000Z'),
+      expect.objectContaining({ id: row.id, estado: 'CONFIRMADA' }),
+      new Date('2026-10-21T10:30:00.123Z'),
     );
-    register.mockRestore();
+    expect(register).toHaveBeenCalledOnce();
+    prepare.mockRestore();
   });
 });

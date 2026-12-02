@@ -28,6 +28,7 @@ function setup() {
     .rows('versiones_regla')
     .find((r) => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!;
   db.rows('reservas')[0]!.configurationSnapshot = {
+    reservationEligibility: { confirmedAt: new Date(now.getTime() - day).toISOString(), affiliation: true, trust: 80 },
     reservationNoShow: {
       termsVersionId: db.rows('versiones_terminos')[0]!.id,
       ruleVersionId: policy.id,
@@ -286,6 +287,11 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
           db.rows('reservas')[0]!.fechaLimiteRecogida = instant(
             new Date(now.getTime() - 1),
           );
+          // Impedimento acreditado antes del plazo: cancelación y liberación
+          // compatibles, sin atribuir falta por estado físico posterior.
+          db.rows('sanciones').push({ id: 'prior-restriction', usuarioId: 'user', estado: 'ACTIVA',
+            fechaInicio: instant(new Date(now.getTime() - day)),
+            fechaFin: instant(new Date(now.getTime() + day)) });
           await reservations.expire(now);
         } else
           await reservations.cancel({
@@ -335,10 +341,11 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
       usuarioId: 'healthy',
     });
     expect((await reservations.expire(now)).map((r) => r.id)).toEqual([
-      'z-healthy',
+      db.rows('reservas')[0]!.id, 'z-healthy',
     ]);
-    expect(db.rows('reservas')[0]!.estado).toBe('CONFIRMADA');
-    expect(db.rows('incumplimientos')).toHaveLength(1);
+    expect(db.rows('reservas')[0]).toMatchObject({ estado: 'VENCIDA',
+      motivoCancelacion: expect.stringContaining('inasistencia no acreditable') });
+    expect(db.rows('incumplimientos').map(r => r.reservaId)).toEqual(['z-healthy']);
     const copyId = '123e4567-e89b-42d3-a456-426614174077';
     db.rows('ejemplares')[2]!.id = copyId;
     const resourceId = '123e4567-e89b-42d3-a456-426614174076';
@@ -376,16 +383,21 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
     original.fechaLimiteRecogida = instant(new Date(now.getTime() - 1));
     original.id = 'invalid-000';
     original.configurationSnapshot = {
+      reservationEligibility: { confirmedAt: new Date(now.getTime() - day).toISOString(), affiliation: true, trust: 80 },
       reservationNoShow: {
         termsVersionId: 'missing',
         ruleVersionId: 'missing',
       },
     };
-    for (let n = 1; n < 101; n++)
+    for (let n = 1; n < 101; n++) {
+      db.rows('usuarios').push({ ...db.rows('usuarios')[0], id: `blocked-${n}` });
       db.rows('reservas').push({
         ...original,
         id: `invalid-${String(n).padStart(3, '0')}`,
+        usuarioId: `blocked-${n}`,
       });
+    }
+    db.rows('usuarios').push({ ...db.rows('usuarios')[0], id: 'healthy' });
     db.rows('ejemplares').push({
       ...db.rows('ejemplares')[1],
       id: 'healthy-copy',
@@ -393,9 +405,25 @@ describe('regresiones de revisión independiente: solo dobles offline, no Postgr
     db.rows('reservas').push({
       ...original,
       id: 'z-healthy',
+      usuarioId: 'healthy',
       ejemplarId: 'healthy-copy',
-      configurationSnapshot: null,
+      configurationSnapshot: { reservationEligibility: original.configurationSnapshot.reservationEligibility,
+        reservationNoShow: { termsVersionId: db.rows('versiones_terminos')[0]!.id,
+          ruleVersionId: db.rows('versiones_regla').find(r => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!.id } },
       createdAt: instant(new Date('2026-11-02T00:00:00Z')),
+    });
+    // La incompatibilidad histórica ya no bloquea el cierre. Fuerza un fallo de
+    // persistencia tras reclamar las filas para conservar la prueba de rollback y cursor.
+    const runtime = db.client.runtime();
+    const query = runtime.query.bind(runtime);
+    vi.spyOn(runtime, 'query').mockImplementation(async (plan) => {
+      const rows = await query(plan);
+      const [row] = rows;
+      if (plan.table === 'reservas' && plan.operation === 'update' &&
+        !Array.isArray(plan.data) && plan.data?.estado === 'VENCIDA' &&
+        row && 'id' in row && typeof row.id === 'string' && row.id.startsWith('invalid-'))
+        throw new Error('reservation write unavailable');
+      return rows;
     });
     expect(await reservations.expire(now)).toEqual([]);
     const claims = () =>

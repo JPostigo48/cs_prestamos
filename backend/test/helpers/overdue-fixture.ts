@@ -50,7 +50,10 @@ export function overdueFixture(type = 'DOCENTE') {
         fechaCancelacion: null,
         motivoCancelacion: null,
         duracionPrestamoHoras: 8,
-        configurationSnapshot: { reservationNoShow: {
+        configurationSnapshot: { reservationEligibility: {
+          confirmedAt: new Date(overdueNow.getTime() - 6 * overdueDay).toISOString(),
+          affiliation: true, trust: 80,
+        }, reservationNoShow: {
           termsVersionId: fixture.versiones_terminos[0]!.id,
           ruleVersionId: fixture.versiones_regla.find((r) => JSON.parse(r.descripcion).key === 'R-RES:LEVE')!.id,
         } },

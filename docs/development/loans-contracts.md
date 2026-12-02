@@ -1,6 +1,6 @@
 # Préstamos, episodios y cierre integral — contrato vigente
 
-Esta guía sustituye el corte de devolución básica sin sanciones y envíos separados. La entrega interna y los límites del motor se conservan en [integración backend](../../backend/docs/loan-episodes-integration.md). Las matrices y condiciones publicadas siguen en [términos](../requirements/terms-and-conditions.md); no se redefinen aquí.
+Esta guía sustituye el corte de devolución básica sin sanciones y envíos separados. La entrega interna y los límites del motor se conservan en [integración backend](../architecture/loan-episodes-integration.md). Las matrices y condiciones publicadas siguen en [términos](../requirements/terms-and-conditions.md); no se redefinen aquí.
 
 ## API y transición coordinada
 

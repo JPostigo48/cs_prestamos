@@ -6,12 +6,13 @@ import type { BlockReason, InstitutionalBlock } from '../../../domain/institutio
 type Runtime = Pick<ReturnType<PrismaService['client']['runtime']>, 'query'>;
 
 /** El último evento institucional auditado es la proyección vigente; no altera sanciones ni vinculación. */
-export async function readInstitutionalBlock(prisma: PrismaService, tx: Runtime, userId: string): Promise<InstitutionalBlock> {
-  const rows = await tx.query(prisma.sql.public.auditorias_usuario
+export async function readInstitutionalBlock(prisma: PrismaService, tx: Runtime, userId: string, at?: Date): Promise<InstitutionalBlock> {
+  let query = prisma.sql.public.auditorias_usuario
     .select('accion', 'fecha', 'datosNuevos')
     .where((r, f) => f.eq(r.usuarioId, userId))
-    .where((r, f) => f.in(r.accion, ['BLOQUEO_INSTITUCIONAL_APLICADO', 'BLOQUEO_INSTITUCIONAL_LEVANTADO']))
-    .orderBy(r => r.fecha, { direction: 'desc' }).limit(1).build());
+    .where((r, f) => f.in(r.accion, ['BLOQUEO_INSTITUCIONAL_APLICADO', 'BLOQUEO_INSTITUCIONAL_LEVANTADO']));
+  if (at) query = query.where((r, f) => f.lte(r.fecha, Temporal.Instant.from(at.toISOString())));
+  const rows = await tx.query(query.orderBy(r => r.fecha, { direction: 'desc' }).limit(1).build());
   if (!rows[0]) return { blocked: false, reason: null, justification: null, actor: null, startedAt: null, changedAt: null };
   const state = JSON.parse(rows[0].datosNuevos ?? 'null') as InstitutionalBlock;
   return { ...state, changedAt: instantToDate(rows[0].fecha).toISOString() };

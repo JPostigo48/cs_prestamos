@@ -20,6 +20,12 @@ export class ReservationNoShowSnapshotDto {
   @ApiProperty({ type: String, format: 'uuid' }) ruleVersionId!: string;
 }
 
+export class ReservationEligibilitySnapshotDto {
+  @ApiProperty({ type: String, format: 'date-time' }) confirmedAt!: string;
+  @ApiProperty({ type: Boolean, enum: [true] }) affiliation!: true;
+  @ApiProperty({ type: Number, minimum: 0, maximum: 100 }) trust!: number;
+}
+
 export class LoanPolicySnapshotDto {
   @ApiProperty({ type: String, format: 'uuid' }) categoryId!: string;
   @ApiProperty({ type: String, format: 'uuid' }) termsVersionId!: string;
@@ -41,8 +47,10 @@ export class CopyLoanSnapshotDto {
   accessories!: ResourceAccessoryResponseDto[];
   @ApiPropertyOptional({ type: ReservationSettingsSnapshotDto, description: 'Configuración operativa congelada. Ausente en instantáneas anteriores; no recalcular el plazo.' })
   reservationSettings?: ReservationSettingsSnapshotDto;
-  @ApiPropertyOptional({ type: ReservationNoShowSnapshotDto, description: 'Publicación y versión LEVE de inasistencia congeladas al confirmar. Ausente en reservas históricas.' })
+  @ApiPropertyOptional({ type: ReservationNoShowSnapshotDto, description: 'Publicación y variante base de inasistencia congeladas al confirmar; el escalón de reiteración se determina al plazo. Ausente en reservas históricas.' })
   reservationNoShow?: ReservationNoShowSnapshotDto;
+  @ApiPropertyOptional({ type: ReservationEligibilitySnapshotDto, description: 'Evidencia al confirmar reservas nuevas; no sustituye la verificación histórica al plazo. Ausente en legado.' })
+  reservationEligibility?: ReservationEligibilitySnapshotDto;
 }
 export class ReturnChecklistPartResponseDto {
   @ApiProperty({ type: String, format: 'uuid' }) accessoryId!: string;
