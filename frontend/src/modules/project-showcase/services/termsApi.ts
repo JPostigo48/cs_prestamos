@@ -6,7 +6,7 @@ export interface PublicPolicy {
   number: number
   title: string
   key: string
-  kind: 'LATENESS' | 'DAMAGE' | 'LOSS' | 'NO_SHOW' | 'REWARD' | 'ACCESS' | 'TRUST'
+  kind: 'LATENESS' | 'DAMAGE' | 'LOSS' | 'NO_SHOW' | 'DIRECT' | 'REWARD' | 'ACCESS' | 'TRUST'
   category: string | null
   categoryId: string | null
   severity: string | null

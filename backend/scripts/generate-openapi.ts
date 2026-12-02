@@ -85,13 +85,24 @@ function collectGlobalGuards(
 
 const app = await NestFactory.create(ApiDocumentationModule, { logger: false });
 
+// Resúmenes documentales para handlers que Nest expone sin @ApiOperation.
+// No declaran rutas ni permisos; ambos se siguen obteniendo de sus metadatos.
+const undocumentedSummaries: Readonly<Record<string, string>> = {
+  RegistrationRequestsController_list: 'Listar solicitudes de registro con filtros y paginación',
+  UsersController_list: 'Listar usuarios con búsqueda, filtros y paginación',
+  UsersController_update: 'Actualizar los datos de un usuario',
+  UsersController_updateAffiliationStatus: 'Cambiar el estado de vinculación institucional',
+  UsersController_getTrustProfileByName: 'Consultar el perfil de confianza de un usuario',
+  InventoryController_getGlobalAvailability: 'Consultar el resumen global de disponibilidad del inventario',
+};
+
 try {
   const config = new DocumentBuilder()
     .setTitle('CS Préstamos — API')
     .setDescription(
       'Contratos HTTP declarados en el backend. El estado de implementación se indica por operación.',
     )
-    .setVersion('0.1.0')
+    .setVersion(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version)
     .addBearerAuth()
     .build();
   const controllers = collectControllers(AppModule);
@@ -127,6 +138,8 @@ try {
       if (!['get', 'post', 'put', 'patch', 'delete'].includes(method)) continue;
 
       const entry = operation as DocumentedOperation;
+      entry.summary ??= undocumentedSummaries[entry.operationId!];
+      entry.tags = entry.tags?.map((tag) => tag === 'loans' ? 'Préstamos' : tag);
       const source = sources.get(entry.operationId!);
       if (!source) throw new Error(`Falta fuente Nest: ${method} ${path}`);
       Object.assign(

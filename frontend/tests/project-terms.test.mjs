@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { load, loadComponent } from './helpers/modules.mjs'
 import { event, find, findAll, flush, mount, text } from './helpers/renderer.mjs'
 
+globalThis.window = new EventTarget()
 const presentation = await load('modules/project-showcase/services/termsPresentation')
 const Page = await loadComponent('modules/project-showcase/pages/ProjectTermsPage')
 const policy = {
@@ -44,10 +45,46 @@ test('consulta API pública, muestra versión remota y acordeones nativos sin HT
   assert.match(text(page.root), /Consecuencia enviada por API/)
   assert.match(text(page.root), /Contenido remoto de apelación/)
   assert.match(text(page.root), /Contenido remoto de aceptación/)
-  assert.ok(findAll(page.root, node => node.tag === 'details').length >= 3)
-  assert.ok(findAll(page.root, node => node.tag === 'summary').length >= 3)
+  assert.ok(findAll(page.root, node => node.tag === 'details').length >= 1)
   assert.equal(findAll(page.root, node => node.tag === 'script').length, 0)
   page.unmount()
+})
+
+test('matriz publicada incluye directas, SET_ZERO y bloqueo indefinido sin montos locales', async () => {
+  globalThis.fetch = async () => response(200, { ...terms, policies: [policy, { ...policy, id: 'directa', kind: 'DIRECT', key: 'R-SINTETICA', penaltyPoints: 0, trustEffect: 'SET_ZERO', suspensionType: 'INDEFINIDA', criteria: { condition: 'Hecho acreditado sintético' } }] })
+  const page = mount(Page)
+  try {
+    await flush()
+    assert.match(text(page.root), /Infracciones disciplinarias directas/)
+    assert.match(text(page.root), /Establecer confianza en cero/)
+    assert.match(text(page.root), /Bloqueo indefinido/)
+    assert.match(text(page.root), /Hecho acreditado sintético/)
+  } finally { page.unmount() }
+})
+
+test('el fragmento Unicode espera el documento remoto y despeja la cabecera fija', async () => {
+  let finish
+  globalThis.fetch = () => new Promise(resolve => { finish = resolve })
+  window.location = { hash: '#aceptaci%C3%B3n' }
+  const page = mount(Page)
+  const jumps = []
+  document.getElementById = id => {
+    const section = findAll(page.root, node => node.props['aria-labelledby'] === 'terms-full')[0]
+    if (section) section.closest = () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ height: 140 }) }) })
+    const heading = findAll(page.root, node => node.props.id === id)[0]
+    if (!heading) return null
+    heading.scrollIntoView = options => jumps.push([id, heading.style.scrollMarginBlockStart, options.block])
+    return heading
+  }
+  try {
+    assert.deepEqual(jumps, [])
+    finish(response(200, terms))
+    await flush()
+    assert.deepEqual(jumps, [['aceptación', '152px', 'start']])
+    window.location.hash = '#terms-heading'
+    window.dispatchEvent(new Event('hashchange'))
+    assert.equal(jumps.length, 1, 'no desplaza a destinos fuera del documento')
+  } finally { page.unmount(); delete window.location }
 })
 
 test('ausencia y error permiten reintentar y cargar, sin snapshots de respaldo', async () => {

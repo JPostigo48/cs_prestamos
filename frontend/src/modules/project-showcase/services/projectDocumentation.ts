@@ -13,6 +13,8 @@ async function readGenerated<T>(file: string): Promise<T | null> {
 }
 
 export const projectDocumentation = {
+  canonicalTerms: () => readGenerated<{ source: string; content: string }>('terms.json'),
+  modelContexts: () => readGenerated<Record<string, { file: string; title: string }[]>>('diagrams/contextos.json'),
   planning: () => readGenerated<PlanningData>('planning.json'),
   backlog: () => readGenerated<BacklogItem[]>('backlog.json'),
   architecture: () => readGenerated<ArchitectureData>('architecture.json'),

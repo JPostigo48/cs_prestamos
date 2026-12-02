@@ -3,12 +3,14 @@ import { projectDocumentation } from '../services/projectDocumentation'
 import { useGeneratedData } from '../composables/useGeneratedData'
 
 const { data: planning, loading } = useGeneratedData(projectDocumentation.planning)
+const { data: api } = useGeneratedData(projectDocumentation.openApi)
+const { data: db } = useGeneratedData(projectDocumentation.database)
 
 const sections = [
   { path: '/project/architecture', title: 'Arquitectura', detail: 'Diagramas UML exportados desde sus fuentes.' },
-  { path: '/project/api', title: 'API', detail: 'Endpoints descritos por OpenAPI cuando esté disponible.' },
+  { path: '/project/api', title: 'API', detail: 'Operaciones HTTP agrupadas por módulo, con permisos y contratos.' },
   { path: '/project/db', title: 'DB', detail: 'Modelo de datos derivado del contrato de persistencia.' },
-  { path: '/project/terms', title: 'T&C', detail: 'Términos y condiciones del sistema.' },
+  { path: '/project/terms', title: 'T&C', detail: 'Publicación aplicable y línea base editorial de las políticas del sistema.' },
   { path: '/project/team', title: 'Equipo', detail: 'Tabla de avances por integrante, tarea académica y examen.' },
 ]
 </script>
@@ -18,7 +20,11 @@ const sections = [
     <div class="max-w-3xl">
       <p class="text-sm font-semibold uppercase tracking-widest text-blue-700">Desarrollo del proyecto</p>
       <h1 class="mt-3 text-4xl font-bold tracking-tight text-slate-950 sm:text-5xl">{{ planning?.project || 'Sistema de gestión de préstamos universitarios' }}</h1>
-      <p class="mt-5 text-base leading-7 text-slate-600">Una vista del proceso de construcción del sistema. El diseño y la planificación se muestran por separado de las funcionalidades de préstamos.</p>
+      <p class="mt-5 text-base leading-7 text-slate-600">CS Préstamos organiza la circulación de recursos de la Escuela Profesional de Ciencia de la Computación de la UNSA. Los usuarios reservan ejemplares concretos; el personal verifica la entrega, inspecciona la devolución y registra incidencias. El sistema conserva el historial y aplica la política de confianza y la versión de términos correspondiente a cada operación.</p>
+      <p v-if="api?.info?.version || db" class="mt-3 text-sm text-slate-600">
+        <span v-if="api?.info?.version">Versión del sistema: v{{ api.info.version }}.</span>
+        <span v-if="db"> Persistencia: {{ db.models.length }} tablas descritas por el contrato Prisma.</span>
+      </p>
     </div>
 
     <div v-if="loading" class="mt-8 text-sm text-slate-500">Cargando planificación…</div>

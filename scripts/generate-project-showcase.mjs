@@ -3,10 +3,37 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import { parseContract } from './project-db.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const output = join(root, 'frontend/public/generated/project')
+const diagramOutput = join(output, 'diagrams')
+const termsSource = 'docs/requirements/terms-and-conditions.md'
+function generateCanonicalTerms() {
+  json('terms.json', { source: termsSource, content: read(termsSource) })
+}
+if (process.argv.includes('--technical-only')) {
+  generateDb()
+  generateCanonicalTerms()
+  writeFileSync(join(output, 'openapi.json'), readFileSync(join(root, 'backend/openapi.json')))
+  process.exit(0)
+}
+const globalDomain = { title: 'Modelo de dominio global', source: 'docs/architecture/uml/modelo-dominio-global.puml', file: 'modelo-dominio-global.svg', type: 'Dominio' }
+const detailedDomain = { title: 'Modelo de dominio · detalle por contextos', source: 'docs/architecture/uml/modelo-dominio.puml', file: 'modelo-dominio.svg', type: 'Dominio' }
+if (process.argv.includes('--domain-global-only')) {
+  await renderGlobalDomain()
+  const manifest = JSON.parse(readFileSync(join(output, 'architecture.json'), 'utf8'))
+  const views = [globalDomain, detailedDomain].map(({ title, source, type, file }) =>
+    ({ title, source, image: '/generated/project/diagrams/' + file, type }))
+  manifest.diagrams = [...views, ...manifest.diagrams.filter(d => !views.some(v => v.source === d.source))]
+  json('architecture.json', manifest)
+  process.exit(0)
+}
+if (process.argv.includes('--models-only')) {
+  await (await import('./project-models.mjs')).generateModels()
+  process.exit(0)
+}
 function generateDb() {
   const database = parseContract(readFileSync(join(root, 'backend/prisma/contract.prisma'), 'utf8'))
   mkdirSync(output, { recursive: true })
@@ -30,9 +57,7 @@ if (process.argv.includes('--team-only')) {
   process.stdout.write('Project Showcase: avances académicos sincronizados.\n')
   process.exit(0)
 }
-const diagramOutput = join(output, 'diagrams')
-generateDb()
-mkdirSync(diagramOutput, { recursive: true })
+mkdirSync(output, { recursive: true })
 
 function read(path) {
   return readFileSync(join(root, path), 'utf8')
@@ -155,8 +180,16 @@ function generateTeam() {
 }
 generateTeam()
 
+if (process.argv.includes('--planning-only')) {
+  process.stdout.write(`Project Showcase: planificación y equipo sincronizados (${sprints.length} sprints).\n`)
+  process.exit(0)
+}
+
+generateDb()
+mkdirSync(diagramOutput, { recursive: true })
+
 const diagrams = [
-  { title: 'Modelo de dominio', source: 'docs/architecture/uml/modelo-dominio.puml', file: 'modelo-dominio.svg', type: 'Dominio' },
+  globalDomain, detailedDomain,
   { title: 'Arquitectura modular por capas', source: 'docs/architecture/uml/arquitectura-modular.puml', file: 'arquitectura-modular.svg', type: 'Arquitectura' },
 ]
 
@@ -171,7 +204,7 @@ const structurizrViews = [
   ['InternaAutenticacion', 'Autenticación — vista interna', 'interna-autenticacion.svg'],
 ]
 
-function renderPlantUml(source, destination) {
+function renderPlantUml(source, destination, transform = svg => svg) {
   const svg = execFileSync('java', ['-jar', process.env.PLANTUML_JAR, '-charset', 'UTF-8', '-tsvg', '-pipe'], {
     input: source,
     encoding: 'utf8',
@@ -180,11 +213,25 @@ function renderPlantUml(source, destination) {
   if (!svg.includes('<svg') || /Syntax Error|Error line/i.test(svg)) {
     throw new Error(`PlantUML no generó un SVG válido: ${destination}`)
   }
-  writeFileSync(join(diagramOutput, destination), svg, 'utf8')
+  const rendered = transform(svg)
+  writeFileSync(join(diagramOutput, destination), rendered, 'utf8')
+  return rendered
+}
+
+async function renderGlobalDomain() {
+  if (!process.env.PLANTUML_JAR) throw new Error('Defina PLANTUML_JAR para renderizar el UML global')
+  mkdirSync(diagramOutput, { recursive: true })
+  const { readableEnds } = await import('./global-domain-svg.mjs')
+  const svg = renderPlantUml(read(globalDomain.source), globalDomain.file, readableEnds)
+  const sharp = createRequire(join(root, 'backend/package.json'))('sharp')
+  await sharp(Buffer.from(svg), { density: 144 }).flatten({ background: 'white' }).png()
+    .toFile(join(diagramOutput, 'modelo-dominio-global.png'))
 }
 
 if (process.env.PLANTUML_JAR) {
-  for (const diagram of diagrams) renderPlantUml(read(diagram.source), diagram.file)
+  await renderGlobalDomain()
+  await (await import('./project-models.mjs')).generateModels()
+  for (const diagram of diagrams.filter(item => item.type !== 'Dominio')) renderPlantUml(read(diagram.source), diagram.file)
 }
 
 if (process.env.STRUCTURIZR_JAR) {
@@ -219,6 +266,7 @@ json('architecture.json', {
 })
 
 const openApiSource = join(root, 'backend/openapi.json')
+generateCanonicalTerms()
 if (existsSync(openApiSource)) {
   writeFileSync(join(output, 'openapi.json'), readFileSync(openApiSource))
 } else {

@@ -43,7 +43,7 @@ const visibleEndpoints = computed(() => {
   return endpoints.value.filter((endpoint) =>
     (selectedModule.value === 'all' || endpoint.module === selectedModule.value)
     && (selectedStatus.value === 'all' || endpoint.status === selectedStatus.value)
-    && (!query || `${endpoint.method} ${endpoint.path} ${endpoint.summary ?? ''}`.toLocaleLowerCase().includes(query)),
+    && (!query || `${endpoint.method} ${endpoint.path} ${endpoint.summary ?? ''} ${endpoint.description ?? ''} ${endpoint['x-roles']?.join(' ') ?? ''}`.toLocaleLowerCase().includes(query)),
   )
 })
 
@@ -63,7 +63,7 @@ function requestFields(endpoint: Endpoint) {
     <p class="text-sm font-semibold uppercase tracking-widest text-blue-700">Contratos del backend</p>
     <h1 class="mt-2 text-3xl font-bold">API</h1>
     <p class="mt-3 max-w-4xl text-slate-600">
-      Endpoints declarados en los controladores de NestJS. «Implementado en código» indica que la operación tiene lógica desarrollada; no sustituye una prueba de integración.
+      Contrato HTTP de CS Préstamos<span v-if="api?.info?.version"> v{{ api.info.version }}</span>. Los permisos se derivan de los controladores y guardas; las restricciones de titularidad o de negocio se muestran cuando están declaradas.
     </p>
 
     <p v-if="loading" class="mt-8 text-sm text-slate-500">Cargando especificación…</p>
@@ -82,7 +82,7 @@ function requestFields(endpoint: Endpoint) {
       </div>
 
       <div class="mt-6 grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <input v-model="search" type="search" placeholder="Buscar método o ruta" aria-label="Buscar endpoints" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm">
+        <input v-model="search" type="search" placeholder="Buscar método, ruta, descripción o rol" aria-label="Buscar endpoints" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm">
         <select v-model="selectedModule" aria-label="Filtrar por módulo" class="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm">
           <option value="all">Todos los módulos</option>
           <option v-for="module in modules" :key="module" :value="module">{{ module }}</option>

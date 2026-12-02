@@ -5,11 +5,18 @@ export const policyFamilies: { kind: PublicPolicy['kind']; label: string }[] = [
   { kind: 'DAMAGE', label: 'Daños y piezas faltantes' },
   { kind: 'LOSS', label: 'Pérdida o robo' },
   { kind: 'NO_SHOW', label: 'Reservas e inasistencias' },
+  { kind: 'DIRECT', label: 'Infracciones disciplinarias directas' },
   { kind: 'TRUST', label: 'Confianza y niveles' },
   { kind: 'REWARD', label: 'Recompensas' },
   { kind: 'ACCESS', label: 'Acceso y duración por categoría' },
 ]
 export const policyLabel = (value: string | null) => value === null ? 'No aplica' : value.replaceAll('_', ' ').toLocaleLowerCase('es')
+
+export function publishedFamilies(policies: PublicPolicy[]) {
+  const labels = new Map<string, string>(policyFamilies.map(({ kind, label }) => [kind, label]))
+  const kinds = [...new Set(policies.map(policy => policy.kind))]
+  return kinds.map(kind => ({ kind, label: labels.get(kind) ?? policyLabel(kind), policies: policies.filter(policy => policy.kind === kind) }))
+}
 
 export function confidenceLabel(policy: PublicPolicy): string {
   if (policy.trustEffect === 'SET_ZERO') return 'Establecer confianza en cero'

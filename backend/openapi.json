@@ -1246,6 +1246,7 @@
           "Usuarios"
         ],
         "x-implementation-status": "implemented",
+        "summary": "Listar solicitudes de registro con filtros y paginación",
         "x-roles": [
           "OPERADOR",
           "ADMINISTRADOR"
@@ -1952,6 +1953,15 @@
             }
           },
           {
+            "name": "name",
+            "required": false,
+            "in": "query",
+            "description": "Coincidencia parcial en nombres y apellidos, sin distinguir mayúsculas. Se ignora si tiene menos de 3 caracteres tras recortar los extremos.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "institutionalId",
             "required": false,
             "in": "query",
@@ -2040,6 +2050,7 @@
           "Usuarios"
         ],
         "x-implementation-status": "implemented",
+        "summary": "Listar usuarios con búsqueda, filtros y paginación",
         "x-roles": [
           "OPERADOR",
           "ADMINISTRADOR"
@@ -2165,6 +2176,7 @@
         "tags": [
           "Usuarios"
         ],
+        "summary": "Actualizar los datos de un usuario",
         "x-roles": [
           "ADMINISTRADOR"
         ],
@@ -2591,6 +2603,7 @@
           "Usuarios"
         ],
         "x-implementation-status": "implemented",
+        "summary": "Cambiar el estado de vinculación institucional",
         "x-roles": [
           "ADMINISTRADOR"
         ],
@@ -2780,6 +2793,7 @@
           "Usuarios"
         ],
         "x-implementation-status": "implemented",
+        "summary": "Consultar el perfil de confianza de un usuario",
         "x-roles": [],
         "x-authentication": {
           "required": true,
@@ -5258,6 +5272,7 @@
           "Inventario"
         ],
         "x-implementation-status": "implemented",
+        "summary": "Consultar el resumen global de disponibilidad del inventario",
         "x-roles": [],
         "x-authentication": {
           "required": false,
@@ -7315,6 +7330,176 @@
         }
       }
     },
+    "/loans/resource/{resourceId}/timeline": {
+      "get": {
+        "description": "Solo OPERADOR y ADMINISTRADOR. Incluye el detalle operativo de cada hecho de la página. Orden por fecha efectiva descendente, tipo, origen, ID de origen y ordinal ascendentes. Total exacto del conjunto filtrado; no incluye evidencia ni identificadores personales. Requiere PostgreSQL 16 o superior para validar texto de auditoría histórico.",
+        "operationId": "ResourceTimelineController_list",
+        "parameters": [
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "description": "INCIDENCIA incluye devoluciones con daño o faltantes, sin duplicarlas.",
+            "schema": {
+              "enum": [
+                "RESERVA",
+                "ENTREGA",
+                "DEVOLUCION",
+                "INCIDENCIA",
+                "CANCELACION",
+                "VENCIMIENTO",
+                "AJUSTE",
+                "REHABILITACION"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "copyId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Ejemplar perteneciente al recurso."
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 21474836,
+              "default": 1
+            }
+          },
+          {
+            "name": "resourceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimelinePageDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAD_REQUEST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHORIZED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error interno HTTP normalizado o excepción no HTTP manejada por Nest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpErrorDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnhandledErrorDto"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "SERVICE_UNAVAILABLE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Historial operativo unificado del recurso",
+        "tags": [
+          "Préstamos"
+        ],
+        "x-roles": [
+          "OPERADOR",
+          "ADMINISTRADOR"
+        ],
+        "x-authentication": {
+          "required": true,
+          "scope": "roles",
+          "description": "Roles efectivos exigidos por RolesGuard; pueden existir restricciones adicionales de propiedad o negocio.",
+          "guards": [
+            "AuthGuard",
+            "RolesGuard"
+          ]
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "x-implementation-status": "implemented"
+      }
+    },
     "/appeals": {
       "get": {
         "description": "USUARIO: exclusivamente propias en servidor. Personal: filtros operativos. Orden fecha descendente e ID ascendente; paginación persistida.",
@@ -8217,6 +8402,86 @@
         ]
       }
     },
+    "/rules/direct": {
+      "get": {
+        "operationId": "RulesController_listDirect",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RuleVersionResponseDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token bearer requerido o inválido.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rol no autorizado.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorDto"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error interno HTTP normalizado o excepción no HTTP manejada por Nest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpErrorDto"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UnhandledErrorDto"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "summary": "Listar únicamente políticas vigentes de aplicación directa",
+        "tags": [
+          "Reglas y términos"
+        ],
+        "x-implementation-status": "implemented",
+        "x-roles": [
+          "ADMINISTRADOR"
+        ],
+        "x-authentication": {
+          "required": true,
+          "scope": "roles",
+          "description": "Roles efectivos exigidos por RolesGuard; pueden existir restricciones adicionales de propiedad o negocio.",
+          "guards": [
+            "AuthGuard",
+            "RolesGuard"
+          ]
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/violations": {
       "post": {
         "operationId": "ViolationsController_register",
@@ -9004,7 +9269,7 @@
   "info": {
     "title": "CS Préstamos — API",
     "description": "Contratos HTTP declarados en el backend. El estado de implementación se indica por operación.",
-    "version": "0.1.0",
+    "version": "0.2.7",
     "contact": {}
   },
   "tags": [],
@@ -11802,6 +12067,31 @@
           "ruleVersionId"
         ]
       },
+      "ReservationEligibilitySnapshotDto": {
+        "type": "object",
+        "properties": {
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "affiliation": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "trust": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "confirmedAt",
+          "affiliation",
+          "trust"
+        ]
+      },
       "CopyLoanSnapshotDto": {
         "type": "object",
         "properties": {
@@ -11850,10 +12140,18 @@
             ]
           },
           "reservationNoShow": {
-            "description": "Publicación y versión LEVE de inasistencia congeladas al confirmar. Ausente en reservas históricas.",
+            "description": "Publicación y variante base de inasistencia congeladas al confirmar; el escalón de reiteración se determina al plazo. Ausente en reservas históricas.",
             "allOf": [
               {
                 "$ref": "#/components/schemas/ReservationNoShowSnapshotDto"
+              }
+            ]
+          },
+          "reservationEligibility": {
+            "description": "Evidencia al confirmar reservas nuevas; no sustituye la verificación histórica al plazo. Ausente en legado.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReservationEligibilitySnapshotDto"
               }
             ]
           }
@@ -13096,6 +13394,209 @@
           "url"
         ]
       },
+      "TimelineCopyStateDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "DISPONIBLE",
+              "RESERVADO",
+              "PRESTADO",
+              "NO_DISPONIBLE"
+            ]
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "APTO",
+              "DANADO",
+              "INCOMPLETO",
+              "DANADO_E_INCOMPLETO",
+              "PERDIDO",
+              "ROBADO"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TimelineReferencesDto": {
+        "type": "object",
+        "properties": {
+          "reservationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "loanId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "returnId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "closureId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "episodeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "inspectionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "TimelineEventDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Identidad estable del hecho dentro del historial."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "RESERVA",
+              "ENTREGA",
+              "DEVOLUCION",
+              "INCIDENCIA",
+              "CANCELACION",
+              "VENCIMIENTO",
+              "AJUSTE",
+              "REHABILITACION"
+            ]
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "copyId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "copyCode": {
+            "type": "string",
+            "description": "Código auditado si consta; en otros hechos, código del ejemplar vinculado."
+          },
+          "holder": {
+            "type": "string"
+          },
+          "responsible": {
+            "type": "string"
+          },
+          "requestedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "pickupDeadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dueAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Fecha del checklist antecedente, no la del cierre."
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "APTO",
+              "DANADO",
+              "INCOMPLETO",
+              "DANADO_E_INCOMPLETO",
+              "PERDIDO",
+              "ROBADO"
+            ]
+          },
+          "inspectionCondition": {
+            "type": "string",
+            "enum": [
+              "SANO",
+              "DESGASTE_NORMAL",
+              "DANADO"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "LEVE",
+              "MODERADA",
+              "GRAVE"
+            ]
+          },
+          "incident": {
+            "type": "string",
+            "enum": [
+              "DANO",
+              "FALTANTE",
+              "PERDIDA",
+              "ROBO",
+              "PERDIDA_O_ROBO"
+            ]
+          },
+          "observation": {
+            "type": "string"
+          },
+          "inspectionNote": {
+            "type": "string"
+          },
+          "before": {
+            "$ref": "#/components/schemas/TimelineCopyStateDto"
+          },
+          "after": {
+            "$ref": "#/components/schemas/TimelineCopyStateDto"
+          },
+          "references": {
+            "$ref": "#/components/schemas/TimelineReferencesDto"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "at",
+          "copyId",
+          "copyCode"
+        ]
+      },
+      "TimelinePageDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineEventDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
       "AppealResponseDto": {
         "type": "object",
         "properties": {
@@ -13547,7 +14048,22 @@
           "requestId": {
             "type": "string",
             "format": "uuid",
-            "description": "Clave de reintento por usuario. Igual contenido devuelve la sanción original; contenido distinto devuelve 409."
+            "description": "Clave de reintento por usuario (UUID insensible a mayúsculas). Igual contenido devuelve la sanción original; contenido distinto o huella histórica no verificable devuelve 409 sin nueva sanción."
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Instante acreditado del incidente oficial (RFC3339 con zona, no futuro); distinto del registro/inicio."
+          },
+          "incidentId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Referencia interna única de incidente/evidencia del titular para políticas oficiales directas."
+          },
+          "ruleVersionId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Versión seleccionada en el catálogo; se verifica frente a la publicación aplicable al hecho."
           },
           "startsAt": {
             "type": "string",
