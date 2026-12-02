@@ -35,10 +35,16 @@ El proyecto utiliza Prisma 8 contract-first. La fuente del modelo es [`prisma/co
 
 ```bash
 npm run prisma:generate
-npm run prisma:seed
 ```
 
-`prisma/seed.ts` orquesta los seeds ubicados en `prisma/seeds/`. El contrato, las migraciones y los seeds permanecen fuera de `src/`.
+Desde la raíz del repositorio (también en PowerShell), validar insumos sin DB y, solo con destino autorizado, consultar el preflight de reset:
+
+```powershell
+npm run db:init -- --validate-inputs
+npm run db:reset -- --dry-run
+```
+
+Los alias raíz delegan al backend; los comandos `db:init` y `db:reset` viven en `prisma/scripts/`, con lógica y datos iniciales en `prisma/seeds/`. No ejecutar escrituras sin las guardas y el procedimiento de [mantenimiento](../docs/operations/database.md). El contrato y las migraciones permanecen fuera de `src/`.
 
 ## Instalación
 
@@ -156,18 +162,11 @@ de permisos de cada módulo; no se introduce una dependencia inversa hacia Auth.
 
 ### Datos de desarrollo
 
-El seed es no destructivo: conserva los datos existentes y solo agrega usuarios
-o cuentas seed cuando no existen. No elimina préstamos, devoluciones, usuarios,
-recursos, ejemplares ni categorías. Las cuentas de desarrollo son:
-
-| Rol | Correo | Contraseña |
-|---|---|---|
-| USUARIO | `seed.usuario@unsa.edu.pe` | `SeedUsuario-2026!` |
-| OPERADOR | `seed.operador@unsa.edu.pe` | `SeedOperador-2026!` |
-| ADMINISTRADOR | `seed.admin@unsa.edu.pe` | `SeedAdministrador-2026!` |
-
-Estas credenciales son exclusivamente para desarrollo local o entornos de
-prueba. Deben reemplazarse antes de usar un entorno compartido o productivo.
+La antigua seed demo y sus credenciales de ejemplo están retiradas. `db:init`
+requiere 25 tablas de negocio vacías, autorización de escritura y entradas locales
+validadas; **no** es una seed incremental ni debe aplicarse a datos existentes.
+Ver la [guía única de mantenimiento](../docs/operations/database.md) antes de
+considerar cualquier operación con DB. Los CSV privados no se versionan.
 
 ## Préstamos y devoluciones
 

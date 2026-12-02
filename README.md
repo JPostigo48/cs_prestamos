@@ -2,9 +2,11 @@
 
 Sistema para registrar y controlar préstamos de libros, equipos y otros recursos académicos de una institución universitaria. Centraliza usuarios, recursos, ejemplares físicos y préstamos para consultar disponibilidad y conocer qué unidad tiene asignada cada usuario.
 
+> **Índice documental:** [docs](docs/README.md) y [operación DB](docs/operations/database.md). v0.2.7 es una integración local, sin publicación ni certificación de PostgreSQL/Neon; las notas de v0.2.6 que siguen pertenecen a su corte histórico.
+
 ## Estado actual
 
-**v0.2.6 — UI/UX Refinement and Administrative Improvements: integración local, no publicada.** Contratos aditivos, pruebas offline y límites: [cierre de integración](docs/development/integration-v026.md) y [CHANGELOG](CHANGELOG.md). La puerta de promoción de [v0.2.5](docs/development/performance-v025-verification.md) sigue independiente; las descripciones históricas más abajo no sustituyen la implementación actual.
+**v0.2.7 — integración local, no publicada.** Presentación de términos desde API y reglas directas, documentación centralizada y CLI de mantenimiento bajo guardas; alcance y límites en [CHANGELOG](CHANGELOG.md). El corte anterior permanece en [v0.2.6](docs/development/integration-v026.md); la puerta de promoción de [v0.2.5](docs/development/performance-v025-verification.md) sigue independiente.
 
 El repositorio ya cuenta con una base técnica ejecutable del backend:
 
@@ -49,8 +51,8 @@ La planificación contempla estudiantes, docentes y personal administrativo, tie
 │   ├── prisma/
 │   │   ├── contract.prisma
 │   │   ├── migrations/
-│   │   ├── seed.ts
-│   │   └── seeds/
+│   │   ├── scripts/ (init, reset y reparación)
+│   │   └── seeds/ (datos y preparación internos)
 │   └── src/
 │       ├── modules/
 │       │   ├── auth/
@@ -102,15 +104,24 @@ npm run front
 
 ### Actualizar el esquema de la base configurada
 
-Desde la raíz, con el backend detenido, se pueden consultar y aplicar las migraciones pendientes a la conexión ya configurada (incluida Neon):
+Desde la raíz y únicamente sobre un destino autorizado, consultar el estado de las migraciones:
 
 ```bash
 npm run prisma:status
-npm run prisma
-npm run prisma:status
 ```
 
-Estos alias ejecutan la CLI local dentro del backend. `prisma` aplica las migraciones pendientes existentes; no es generación de tipos, reset ni seed. Sus efectos dependen de cada migración y deben revisarse antes de aplicarlas. Si un comando falla, no continuar con el siguiente. Después de una aplicación exitosa, volver a iniciar el backend. No hace falta iniciar el servicio Docker si la conexión utilizada es Neon.
+No ejecutar `npm run prisma` sin revisión y autorización independientes de cada migración: puede escribir sobre la base configurada y no sustituye las guardas de init/reset. Revisar [mantenimiento](docs/operations/database.md) y [reparación histórica parcial](docs/architecture/rules-schema-repair.md); no usar init para corregir tablas existentes. No hace falta iniciar Docker si el destino aprobado es Neon.
+
+### Mantenimiento de datos (desde la raíz)
+
+Los alias raíz delegan al backend sin duplicar lógica; pasar flags después de `--`. La validación local no conecta a DB; el dry-run de reset requiere un destino autorizado y solo consulta dentro de una transacción de solo lectura:
+
+```powershell
+npm run db:init -- --validate-inputs
+npm run db:reset -- --dry-run
+```
+
+Para la configuración segura de `DATABASE_URL` y los comandos futuros de escritura, seguir la [guía operativa](docs/operations/database.md). Ninguno de estos dos comandos autoriza un reset o init real.
 
 ## Arquitectura
 

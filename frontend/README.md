@@ -42,7 +42,7 @@ npm --prefix frontend run build
 
 El estado de cada comprobación y los diagnósticos de referencia que bloquean el build oficial se registran en la [guía de integración](../docs/architecture/frontend-integration.md#verificaciones-ejecutadas-y-límites). No se excluye la referencia del chequeo ni se relajan sus opciones para obtener un resultado verde.
 
-Para probar el acceso con datos locales, ejecuta primero el seed del backend y usa la cuenta de prueba definida en `backend/prisma/seeds/auth.seed.ts` (usuario: `seed.usuario@unsa.edu.pe`, contraseña: `SeedUsuario-2026!`). Estas credenciales son exclusivamente de desarrollo.
+La antigua cuenta demo fue retirada. Para pruebas locales, usar exclusivamente cuentas de prueba autorizadas y el procedimiento de inicialización administrada del backend; nunca insertar usuarios demo mediante el arranque de la aplicación.
 
 ## Datos y diagramas
 
