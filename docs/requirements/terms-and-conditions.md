@@ -1,16 +1,16 @@
 # Términos y condiciones de uso del sistema de préstamos universitarios
 
-Este documento define el **texto y las políticas que se presentarán para aceptación del usuario**, junto con su configuración y versionado. Las reglas no son constantes fijadas en el frontend: el sistema debe almacenarlas en la base de datos, permitir su administración y conservar las versiones aplicadas. Esta documentación describe el producto objetivo; no garantiza que cada función esté implementada.
+Estas condiciones explican a quienes utilizan CS Préstamos sus obligaciones y las consecuencias de cada incumplimiento. Las cifras indican la línea base documental; antes de operar se muestra la publicación aplicable. Los requisitos de implementación y las limitaciones de compatibilidad se documentan por separado en [reglas de negocio](business-rules.md).
 
-> **Versión vigente:** línea base revisada al 19 de octubre de 2026. Las tablas y criterios siguientes se adoptan como configuración actual para el desarrollo y podrán cambiar mediante nuevas versiones. Esta revisión no acredita su implementación ni una aprobación institucional externa.
+> **Revisión editorial para la aplicación v0.2.7:** la línea base de políticas fue revisada el 19 de octubre de 2026. La **versión 1 del registro de términos** es una publicación conservada distinta del número de versión de la aplicación; revisar esta página no publica ni modifica por sí mismo esa versión ni acredita aprobación institucional externa. Ante diferencias con una publicación ya aceptada, prevalece la versión conservada para la operación correspondiente.
 
 ## 1. Aceptación y vigencia
 
 1. El sistema es para **estudiantes, docentes y personal administrativo con vinculación vigente con la EPCC**. La cuenta es personal e intransferible.
-2. La solicitud de registro requiere datos de identificación, correo institucional **`@unsa.edu.pe`**, contraseña si se utiliza acceso con contraseña y evidencia de vinculación. Para **estudiantes** debe adjuntarse imagen de carné o constancia de matrícula, verificable por operador o administrador. La documentación equivalente para docentes y administrativos debe acreditarse conforme al procedimiento institucional.
-3. El acceso con **Google y correo institucional** es una forma adicional de autenticación, **no** reemplaza la revisión de la solicitud ni habilita automáticamente cuentas no aprobadas.
+2. La solicitud de registro requiere identificación, correo institucional **@unsa.edu.pe** y prueba de vinculación. Los estudiantes presentan carné o constancia de matrícula; docentes y administrativos, constancia de trabajo, designación vigente u otra prueba admitida. El personal verifica la evidencia antes de aprobar. Un documento ilegible o vencido puede rechazarse con motivo y corregirse; no equivale por sí solo a falsificación deliberada.
+3. El usuario protege sus credenciales y comunica usos no autorizados. El acceso con Google institucional **no está habilitado actualmente**; si se habilita, no sustituirá la revisión ni aprobará cuentas automáticamente.
 4. El usuario debe aceptar la **versión vigente** de estos términos al registrarse. Si los términos cambian, deberá aceptar expresamente la nueva versión **antes de realizar otra reserva o préstamo**. Mientras tanto podrá ingresar para consultar su información e historial, si su cuenta continúa habilitada.
-5. Cada aceptación registra el usuario, la **versión exacta** y la fecha/hora. Modificar el contenido genera una nueva versión; no se reescriben aceptaciones anteriores.
+5. La aceptación personal de una versión registra su fecha y hora. La preparación administrativa de la publicación inicial no constituye aceptación por una persona; las versiones y aceptaciones anteriores se conservan.
 6. Las reglas de sanción publicadas y conservadas al confirmar la reserva determinan las consecuencias de esa operación. Su configuración y sus antecedentes pueden consultarse en el sistema según los permisos correspondientes.
 
 ## 2. Obligaciones del usuario
@@ -20,20 +20,20 @@ Este documento define el **texto y las políticas que se presentarán para acept
 - Devolver el **mismo ejemplar** en la fecha/hora establecida y con todas sus piezas.
 - Responder por daños, pérdida o robo detectados durante el periodo de asignación, sujetos a verificación y posibilidad de apelación.
 - Usar los electrónicos **únicamente dentro de la universidad**: no pueden retirarse del campus.
-- Presentarse a recoger la reserva a la hora elegida o **dentro de los 30 minutos siguientes**.
+- Presentarse a recoger la reserva dentro de la ventana indicada al reservar (espera inicial configurable de **30 minutos**).
 - Reconocer que el desgaste normal por uso correcto no constituye por sí solo una falta sancionable; debe distinguirse de daños atribuibles al uso indebido.
 
 ## 3. Categorías, duración y acceso
 
-**La duración máxima es un atributo de categoría**, no de cada recurso. La categoría también configura niveles de confianza admitidos y un porcentaje de penalización de referencia para calcular recompensas.
+La duración máxima pertenece a la categoría, no a cada recurso. El plazo concreto se informa antes de confirmar la reserva.
 
 | Categoría | Plazo máximo de préstamo | Condición de uso | Niveles admitidos inicialmente | Penalización de referencia para recompensa |
 | --- | --- | --- | --- | ---: |
-| Electrónicos | **8 horas desde la recogida**; duración configurable positiva y menor de 24 h | **Solo dentro del campus** | Excelente y Confiable | 30 puntos |
+| Electrónicos | **8 horas desde la recogida**; duración configurable positiva y menor de 24 h | **Solo dentro del campus autorizado** | Excelente y Confiable | 30 puntos |
 | Libros | **14 días** | Conforme al préstamo autorizado | Excelente, Confiable y En observación | 10 puntos |
 | Deportes | **2 días** | Conforme al préstamo autorizado | Excelente, Confiable y En observación | 10 puntos |
 
-**Rectificación de Figma:** la maqueta muestra algunos electrónicos con préstamos de 3 o 7 días. **Esos plazos dejan de ser válidos como criterio de diseño**; deberán reemplazarse por un único plazo **por categoría**, menor de 24 horas y compatible con la permanencia del recurso dentro de la universidad.
+Los plazos se cuentan desde la recogida efectiva. Se muestran horas en la zona de **Lima, Perú**. La hora elegida debe estar dentro del horario de atención habilitado, inicialmente configurable; el usuario puede consultarlo antes de reservar. Un día de suspensión equivale a 24 horas continuas.
 
 ### Confianza y límites simultáneos
 
@@ -41,32 +41,21 @@ Este documento define el **texto y las políticas que se presentarán para acept
 - Cada categoría autoriza los niveles indicados en la tabla; **Crítico** no accede inicialmente a ninguna de las tres categorías. El administrador puede cambiar la configuración para versiones futuras.
 - Cada **estudiante puede mantener una sola operación abierta en total**: reserva CONFIRMADA o préstamo ACTIVO; no puede confirmar otra reserva hasta cerrar esa operación.
 - Los **docentes y administrativos no tienen un límite numérico general de reservas confirmadas o préstamos activos**; continúan sujetos a disponibilidad, nivel permitido, sanciones y otras reglas.
-- El rol técnico `OPERADOR` o `ADMINISTRADOR` **no es equivalente** al tipo institucional de usuario. Los permisos administrativos no exoneran del cumplimiento de las reglas al pedir prestado para uso personal.
+- Los permisos de operador o administrador no exoneran de las condiciones al solicitar recursos para uso personal.
 
 ## 4. Reservas y recogida
 
-Todo préstamo empieza por una reserva, incluso si la recogida es inmediata. El usuario confirma un ejemplar DISPONIBLE para una hora igual o posterior a la actual. El ejemplar pasa inmediatamente a RESERVADO; no admite otra reserva futura mientras continúe ocupado.
+Todo préstamo empieza por una reserva, incluso si la recogida es inmediata. Se elige un ejemplar disponible y una hora igual o posterior a la actual dentro del horario habilitado; desde la confirmación, el ejemplar queda reservado para esa operación.
 
-| Objeto | Estados y transiciones |
-| --- | --- |
-| Reserva | CONFIRMADA → RECOGIDA, CANCELADA o VENCIDA; estos tres estados son terminales. |
-| Préstamo | Nace ACTIVO al recoger; termina FINALIZADO por devolución o CERRADO_POR_INCIDENCIA por pérdida/robo confirmado. Vencido es una condición del préstamo ACTIVO. |
-| Ejemplar | DISPONIBLE → RESERVADO → PRESTADO. Solo vuelve a DISPONIBLE si sigue apto y habilitado; en otro caso queda NO_DISPONIBLE. |
-
-- La reserva RECOGIDA y su préstamo constituyen la misma operación para el cupo del estudiante. No existe préstamo PLANIFICADO independiente.
-- Se recoge en **[hora pactada, hora pactada + 30 minutos]**, incluidos ambos extremos. Antes no se entrega; después la reserva pasa a VENCIDA y genera una sola inasistencia.
-- El titular puede cancelar sin descuento mientras la reserva esté CONFIRMADA y dentro de esa ventana o antes de ella. Después corresponde vencimiento por inasistencia.
-- El operador o administrador comprueba identidad, elegibilidad y estado físico al entregar. Una pérdida de vinculación, nivel permitido o restricción efectiva cancela sin inasistencia. La falta de aceptación de nuevos términos debe subsanarse dentro de la misma ventana, sin extenderla.
-- La cancelación administrativa por indisponibilidad o desactivación requiere motivo y no sanciona al usuario; no se sustituye silenciosamente el ejemplar reservado.
-- Al recoger se fija fechaInicio a la recogida efectiva y fechaFin a esa fecha más la duración conservada al reservar. Crear la reserva no consume tiempo de préstamo.
-- Confirmar, recoger, cancelar y vencer requieren transiciones atómicas e idempotentes. Ante concurrencia solo una transición válida puede ganar.
-- Sin recogida no se crea préstamo, devolución, tardanza ni recompensa. Las cancelaciones y vencimientos conservan su historial.
+- La recogida está permitida desde la hora pactada **hasta el límite de espera indicado, inclusive**. Antes no se entrega. La espera inicial es de 30 minutos y puede cambiar para reservas nuevas.
+- Puede cancelarse sin penalización hasta el final de la ventana si la reserva sigue confirmada. Una reserva vencida sin recogida ni cancelación válida puede producir una inasistencia según la política aplicable.
+- Antes de entregar se revisan identidad, elegibilidad, restricciones y estado del ejemplar. Si al vencer el plazo no puede acreditarse la elegibilidad, la reserva se cierra como vencida y se libera el ejemplar sin descuento de confianza. Una restricción o bloqueo institucional acreditados al plazo cancelan la reserva y liberan el ejemplar sin inasistencia. Las sanciones ya registradas y acreditadas se conservan.
+- Si se publican nuevos términos, deberán aceptarse dentro de la ventana para recoger; ello no amplía el plazo. Un ejemplar indisponible se cancela con motivo y sin penalizar al usuario; no se sustituye sin informarle.
+- El préstamo comienza al recoger. Sin recogida no hay devolución ni recompensa; cancelaciones y vencimientos permanecen en el historial.
 
 ### Regla R-RES: inasistencia a una reserva
 
-**Flujo operativo actual:** al vencer una reserva se aplica una sola vez la variante **LEVE existente** de su publicación aplicable, sin escalamiento por reiteración y conservando historial. El importe se obtiene de la versión persistida, no de esta tabla. Véase el [contrato de vencimiento](../architecture/reservation-expiry.md).
-
-La siguiente escala corresponde a las políticas históricas publicadas, que se conservan sin editar sus versiones ni términos aceptados. **No selecciona la gravedad del nuevo flujo automático**. Su criterio histórico cuenta inasistencias del mismo usuario en una ventana móvil de 30 días:
+La publicación aplicable a la reserva determina la escala. En la línea base se cuenta la inasistencia actual más las anteriores **no absueltas** del mismo titular cuyo vencimiento ocurrió en los **30 días móviles anteriores** (extremo inicial excluido); los vencimientos simultáneos se ordenan por ID. Se aplica **una sola variante y una sola sanción por reserva**: primera −2, segunda −3, tercera y siguientes −5 puntos, **sin suspensión**. Las reservas legadas mantienen exclusivamente la variante acreditada por su publicación histórica: nunca se les aplica retroactivamente esta escala. Una cancelación válida, administrativa o por impedimento acreditado al plazo no genera inasistencia. Si la política o la inasistencia no puede acreditarse, la reserva se cierra como vencida, se libera el ejemplar y no se aplica descuento ni se genera una sanción retrospectiva automática.
 
 | Inasistencia durante los últimos 30 días | Gravedad | Descuento | Días de suspensión |
 | --- | --- | ---: | ---: |
@@ -76,7 +65,7 @@ La siguiente escala corresponde a las políticas históricas publicadas, que se 
 
 ## 5. Regla R-TAR: devolución tardía
 
-**No existe tolerancia de entrega.** Todo instante posterior a `fechaFin` constituye retraso. El sistema calcula automáticamente la diferencia entre la hora actual y la fecha/hora límite del préstamo, y determina la gravedad correspondiente **por categoría**.
+**No existe tolerancia de entrega.** Cualquier instante posterior al límite informado es retraso. La gravedad aumenta según la categoría y el tiempo transcurrido; los procesos automáticos pueden registrar el efecto después del instante efectivo, sin alterar el umbral aplicable.
 
 **Una misma tardanza se agrava, no se multiplica.** Cuando supera un nuevo umbral, su consecuencia total cambia de leve a moderada o grave. La actualización registra el ajuste de puntos y de plazo, pero **no crea tres descuentos completos por el mismo retraso**. Las faltas de tipos distintos sí se acumulan.
 
@@ -108,17 +97,13 @@ Los porcentajes de las tablas se expresan en **puntos porcentuales de confianza*
 
 ### Aplicación automática y escalamiento
 
-1. El sistema detecta la tardanza cuando `ahora > fechaFin`.
-2. Registra el incumplimiento con su categoría, versión de regla, gravedad y descuentos efectivamente aplicados; no depende del formulario del operador.
-3. Si la tardanza cruza otro umbral, incrementa **solo la diferencia** necesaria hasta la consecuencia total de la nueva gravedad y registra el evento de escalamiento.
-4. La devolución o pérdida/robo confirmado detienen el escalamiento en su instante efectivo, sin simular devolución del ejemplar perdido.
-5. Cuando se registra la devolución, no vuelve a descontar la parte ya aplicada automáticamente.
+La tardanza se detecta sin depender de la inspección física. Si cruza otro umbral, solo se aplica **la diferencia** necesaria hasta la consecuencia total. La devolución o la pérdida/robo confirmados detienen el escalamiento: no se vuelve a descontar lo ya aplicado ni se finge una devolución del ejemplar perdido.
 
 **Ejemplo:** un electrónico pasa por −10, luego alcanza un total de −20 y finalmente −30. Los cargos incrementales son 10 + 10 + 10 = **30**, y su suspensión corresponde a **30 días en total** por esa tardanza, no a 7 + 15 + 30.
 
 ## 6. Regla R-DAN: daño o piezas faltantes
 
-Al recibir el ejemplar, un **operador** debe registrar en un formulario si el artículo y sus accesorios están completos y si existe daño. La descripción y clasificación se apoyan en los criterios siguientes; el sistema consulta la política de sanción por **categoría y gravedad**.
+Al devolver, el personal comprueba si el ejemplar y sus accesorios están completos y registra cualquier daño. Su clasificación se apoya en los criterios siguientes, previa comprobación de las circunstancias.
 
 **Desgaste normal** por uso correcto no genera falta. La gravedad se determina según el daño real y no simplemente por el valor comercial del artículo. Si el operador identifica distintos daños que pertenecen al **mismo incidente de devolución**, debe evitar duplicar una misma falta por descripciones equivalentes; si son incumplimientos independientes, se registran con su propia evidencia.
 
@@ -148,33 +133,62 @@ Al recibir el ejemplar, un **operador** debe registrar en un formulario si el ar
 
 ### Estado posterior a la devolución
 
-El operador registra condiciones y observaciones. **No debe volver a marcarse `DISPONIBLE` un ejemplar que necesita inspección, reparación o reposición**: permanece `NO_DISPONIBLE` hasta nueva verificación. Esta condición debe conservarse en el inventario hasta que el ejemplar vuelva a ser apto para préstamo.
+Un ejemplar que necesita inspección, reparación o reposición permanece fuera de circulación hasta que se verifique que vuelve a estar apto.
 
 ## 7. Regla R-PER: pérdida o robo
 
-La pérdida o robo confirmado cierra el préstamo como CERRADO_POR_INCIDENCIA y deja el ejemplar NO_DISPONIBLE, sin recompensa ni devolución ficticia. Conserva la tardanza ya causada y detiene su escalamiento; no duplica una falta de daño por el mismo hecho. Constituye un **incumplimiento independiente**:
+La pérdida o robo confirmado cierra el préstamo por incidencia y deja el ejemplar fuera de circulación, sin recompensa ni devolución ficticia. Conserva la tardanza ya causada y detiene su escalamiento; no duplica una falta de daño por el mismo hecho. Constituye un **incumplimiento independiente**:
 
 - Se registra la incidencia, el usuario, ejemplar, fecha, responsable de registro y evidencia disponible.
 - El porcentaje de confianza del usuario pasa directamente a **0 %**, independientemente del valor anterior.
 - Queda **bloqueado indefinidamente** para nuevos préstamos y reservas hasta que los responsables resuelvan el incidente por vía interna o se acepte una apelación de la sanción.
 - El sistema **no fija automáticamente un pago, valor de reposición o acuerdo económico**, pues la solución material se tratará con los encargados institucionales.
-- El historial mantiene el valor anterior, valor final, efecto nominal `establecer a cero` y **descuento realmente aplicado**. Si antes había 42 %, se registran 42 puntos descontados, no se afirma que se hayan descontado efectivamente 100 puntos.
+- Si antes había 42 % de confianza, llevarla a cero descuenta realmente 42 puntos, no 100.
 - Si concurren otros incumplimientos independientes, todos se registran y se mantienen sus consecuencias, sin bajar la confianza por debajo de cero.
 
 ## 8. Acumulación de sanciones
 
 Cuando hay **faltas independientes**, se registran todas y sus consecuencias se acumulan. Por ejemplo, retraso grave de un electrónico (−30, 30 días) y daño moderado del mismo ejemplar (−30, 30 días) generan **dos incumplimientos y 60 puntos de descuento**, y **60 días consecutivos** de suspensión, sujetos al mínimo de confianza de 0.
 
-Las suspensiones temporales se ordenan por instante de registro y, en empate, por identificador. La primera empieza al registrarse; cada siguiente comienza al finalizar la anterior. Un día son 24 horas continuas.
+Las suspensiones temporales por faltas independientes se cumplen consecutivamente; en igualdad de fecha de registro se emplea un orden estable. Un día son 24 horas continuas.
 
 - Una suspensión futura está PROGRAMADA; en su intervalo [inicio, fin) está ACTIVA; al terminar está FINALIZADA. PROGRAMADA no bloquea por sí sola, pero la cadena iniciada mantiene la restricción mediante su tramo ACTIVO.
 - El descuento se aplica al registrar, aunque la suspensión sea futura. Si la falta tiene cero días, queda FINALIZADA tras registrar el descuento, sin bloqueo artificial.
-- La detección automática conserva como inicio efectivo el instante en que se cruzó el umbral, no la hora de ejecución de la tarea; si la tarea se retrasa, calcula los tramos transcurridos sin duplicarlos.
+- Un procesamiento posterior no añade días ya transcurridos al tiempo de suspensión realmente debido.
 - Escalar aumenta solo la diferencia nominal de puntos y de duración total. Si su suspensión no terminó, se amplía su tramo y desplaza los siguientes; si terminó, solo la duración adicional se añade al final de la cola. Nunca vuelve a consumirse tiempo ya cumplido.
 - Absolver deja la sanción ABSUELTA, elimina su tiempo restante y adelanta las siguientes desde la resolución, sin devolver días transcurridos ni cancelar otras faltas. Toda reprogramación conserva fechas anteriores y motivo.
 - Un bloqueo indefinido comienza inmediatamente y coexiste con las temporales, sin pausar sus días. Al levantarlo siguen vigentes los tramos temporales no cumplidos.
-- Cada incremento de confianza descontado se limita al saldo actual; los incrementos se calculan sobre la diferencia nominal del nuevo tramo. No se cobran posteriormente puntos que no pudieron descontarse por saldo cero.
-- Ajustar sanciones, cola y confianza debe ser consistente. Las faltas se procesan en orden de registro y conservan todos sus ajustes.
+- Cada descuento se limita a la confianza disponible; los puntos que no se pudieron descontar al llegar a cero no se cobran después.
+
+### Infracciones disciplinarias directas
+
+Un administrador puede registrar las siguientes infracciones cuando los hechos estén acreditados, con fundamento y evidencia disponible. No requieren que exista un préstamo o reserva asociado; una mera sospecha, un error documental no deliberado o ser víctima de acceso no autorizado no constituyen por sí solos una infracción. No se sanciona dos veces un mismo hecho con descripciones equivalentes; las faltas independientes sí se acumulan. Estas reglas se encuentran disponibles **desde las versiones que las publicaron**, sin aplicación retroactiva de consecuencias nuevas o más gravosas. Si no puede acreditarse la política aplicable al hecho, se requiere revisión antes de sancionar. Todas admiten apelación.
+
+El registro administrativo exige fecha y hora acreditadas del hecho con zona, fundamento y referencia interna única del incidente/evidencia. Esa fecha permanece en el incumplimiento; el inicio de la suspensión se calcula al registrar. Este formulario solo admite hechos desde la publicación actualmente verificable con la versión seleccionada: el modelo no acredita una cronología completa de versiones anteriores y los hechos anteriores se rechazan, no se reclasifican con la versión de hoy. Repetir el mismo ID de incidente para el mismo titular se rechaza incluso con otra clave o clasificación; no se presume identidad semántica entre IDs diferentes.
+
+#### Regla R-SUP
+
+Suplantar deliberadamente la identidad de otra persona: **−50 puntos y 90 días** de suspensión.
+
+#### Regla R-FAL
+
+Presentar deliberadamente documentación falsificada: **confianza a 0 % y bloqueo indefinido**. Una solicitud aún no aprobada puede rechazarse; un descuento de confianza exige una cuenta a la que se pueda imponer la sanción.
+
+#### Regla R-CUE
+
+Ceder voluntariamente la cuenta a terceros: **−30 puntos y 30 días** de suspensión.
+
+#### Regla R-CES
+
+Ceder sin autorización un ejemplar a terceros: **−20 puntos y 15 días** de suspensión.
+
+#### Regla R-LUC
+
+Utilizar recursos para fines de lucro contrarios a las condiciones del servicio: **−30 puntos y 30 días** de suspensión.
+
+#### Regla R-USO
+
+Utilizar un recurso fuera del ámbito autorizado o de manera indebida acreditada, distinta de un daño material sancionado por el mismo hecho: **−30 puntos y 30 días** de suspensión. Los electrónicos no pueden salir del campus autorizado.
 
 ## 9. Recompensa por devolución puntual y sin faltas
 
@@ -190,65 +204,50 @@ Esta referencia es configurable y versionada por categoría. No se otorgan punto
 
 ## 10. Sanciones, apelaciones y autoridad
 
-- El **operador** confirma el estado físico al devolver el artículo y revisa solicitudes de inscripción. La **tardanza** la determina el sistema automáticamente.
-- El **administrador** puede realizar todas las operaciones del operador, además de configurar políticas y resolver apelaciones.
-- Cada sanción conserva usuario, incumplimiento, categoría, gravedad, versión de regla, responsable o proceso automático, plazo, cambio de confianza y estado. Su historial es permanente.
+- El **operador** comprueba entregas, devoluciones e identidad. La **tardanza** puede registrarse automáticamente. El **administrador** puede además administrar políticas, aplicar sanciones directas, resolver apelaciones y gestionar bloqueos institucionales.
+- El usuario puede consultar el motivo, la consecuencia y el historial de sus sanciones conforme a los permisos correspondientes.
 - El titular puede presentar **una apelación por sanción** PROGRAMADA o ACTIVA, o durante 30 días desde su finalización; en faltas sin suspensión, desde su registro. Debe aportar motivo.
 - La apelación usa EN_REVISION, ACEPTADA o RECHAZADA. EN_REVISION no suspende efectos y debe resolverse aunque la sanción termine durante la revisión.
-- Solo un administrador la resuelve con fundamento, fecha y resultado dentro de **72 horas continuas**. Superar el plazo genera aviso al administrador y registro de retraso, nunca absolución automática.
+- Solo un administrador la resuelve con fundamento y resultado. No se promete un plazo de resolución o aviso automático no acreditado. El paso del tiempo no produce absolución automática.
 - Si se **rechaza**, la sanción continúa sin otra apelación para ese mismo registro.
 - Si se **acepta**, se registra la absolución, se elimina la restricción originada por esa sanción y se **devuelve el descuento de confianza efectivamente aplicado por ella**, sin exceder 100. Otras sanciones independientes siguen vigentes.
 - Los descuentos, absoluciones y restituciones se registran como hechos separados; **no se eliminan ni sobrescriben registros históricos**.
 
+### Bloqueo administrativo por falta de elegibilidad
+
+Si se pierde la vinculación institucional o no se acredita la matrícula o elegibilidad exigida, el administrador puede bloquear nuevas reservas y recogidas con motivo registrado. **No es una sanción disciplinaria ni reduce la confianza.** El bloqueo no cancela de inmediato las reservas confirmadas: si sigue acreditado al plazo de recogida, se cancelan sin inasistencia conforme a la sección 4. Los préstamos activos mantienen sus obligaciones y pueden devolverse. El usuario puede aportar documentación para solicitar el levantamiento; levantar el bloqueo no reactiva reservas canceladas ni borra sanciones independientes.
+
 ## 11. Notificaciones
 
-El usuario dispondrá de una sección de **notificaciones dentro de la aplicación** para enterarse de cambios importantes, incluyendo cuando corresponda vencimientos, cancelación de reservas, sanciones, apelaciones y solicitudes de aprobación. **No se contempla en esta versión envío por correo, SMS ni notificaciones externas.**
+La aplicación permite consultar información y comunicaciones del servicio cuando estén disponibles. **No se promete en esta versión el envío automático por correo, SMS ni otros canales externos**, ni avisos de apelación en un plazo determinado.
 
-## 12. Gestión dinámica, versiones y auditoría
+## 12. Publicación y aceptación de nuevas versiones
 
-El administrador puede crear, modificar, activar o desactivar reglas. Toda modificación que altere el contenido aplicable a usuarios debe originar una **nueva versión inmutable**, manteniendo la versión anterior para la trazabilidad.
+Los administradores autorizados pueden publicar condiciones modificadas como una nueva versión; las publicaciones y aceptaciones anteriores no se reescriben. Las condiciones de una reserva se conservan al confirmarla. Las sanciones directas se aplican conforme a la versión publicada que pueda acreditarse para el hecho, sin atribuir al registro capacidad de reconstruir todas las versiones pasadas si faltan referencias.
 
-### Información mínima de la política versionada
-
-| Campo conceptual | Finalidad |
-| --- | --- |
-| Regla e identificador estable | Identificar `R-TAR`, `R-DAN`, `R-PER`, `R-RES` u otra regla. |
-| Versión y vigencia | Conocer qué definición estaba vigente al producirse un hecho. |
-| Categoría de recurso | Determinar matriz aplicable. |
-| Gravedad | Distinguir leve, moderada y grave, cuando corresponda. |
-| Criterio o umbral | Retraso o reincidencia; evidencia/tipo de daño. |
-| Efecto de confianza | Descuento numérico o instrucción explícita de establecer confianza en 0. |
-| Suspensión | Días o bloqueo indefinido. |
-| Regla de recompensa | Porcentaje de referencia por categoría y cálculo del 10 %. |
-| Estado | Activa o inactiva, sin borrar el historial. |
-
-Se requiere registrar como **instantánea histórica** la regla, versión, gravedad, porcentaje nominal, **descuento efectivamente aplicado**, fecha/hora, responsable y duración resultante, incluso cuando después se modifique la tabla. Una versión nueva nunca reescribe sanciones anteriores.
-
-### Aceptación de una nueva versión
-
-La publicación de una nueva versión de términos exige una nueva aceptación explícita antes de **reservar o pedir nuevos préstamos**. El usuario podrá autenticarse y consultar su historial mientras no haya aceptado, pero no efectuar nuevas operaciones sujetas a los términos.
+La publicación de una nueva versión exige aceptación **personal y expresa** antes de reservar o recoger nuevos préstamos. Mientras tanto, quien conserve acceso puede consultar su información y devolver préstamos activos. El alta administrativa inicial de condiciones no equivale a una aceptación personal.
 
 ## 13. Resolución interna y precisión operativa
 
 ### Cierre administrativo
 
-El administrador verifica recuperación, reparación o reposición con los encargados y registra evidencia, fecha y fundamento. La sanción pasa a FINALIZADA por RESOLUCION_INTERNA. No se impone automáticamente importe económico: la solución acordada se acredita mediante evidencia.
+El administrador verifica recuperación, reparación o reposición con los encargados y fundamenta el cierre de un bloqueo indefinido. No se impone automáticamente importe económico.
 
 Este cierre **no absuelve ni restituye confianza**. Un usuario en Crítico o con otra restricción sigue sin acceso a reservas. No hay recuperación automática ni excepción administrativa al nivel de confianza. Una apelación aceptada sí restituye el descuento efectivo de su sanción. Si ya estaba EN_REVISION debe resolverse aun después del cierre. Una sanción absuelta deja de escalar; la absolución no modifica por sí sola la condición física del ejemplar.
 
 ### Identidad y acceso
 
-El correo institucional debe ser único, verificado y pertenecer a `@unsa.edu.pe`. Google se verifica en el servidor y vincula a la misma cuenta, sin duplicar aprobación ni cupo. El operador o administrador contrasta identidad y vigencia: estudiantes aportan carné o constancia de matrícula vigente; docentes y administrativos, constancia de trabajo o designación vigente emitida por la universidad. Evidencia ilegible, vencida o incongruente se rechaza con motivo y permite una nueva solicitud corregida.
+El correo institucional debe ser único y verificable. La aceptación personal durante la solicitud de registro es distinta de la publicación administrativa; la revisión del personal determina la aprobación.
 
-La aceptación durante el registro se conserva por solicitud y se vincula al usuario al aprobar. Se admite iniciar sesión para consultar estado, historial, notificaciones y apelaciones sin estar habilitado para reservar. Sanciones, confianza o términos sin aceptar no impiden devolver ni reportar incidencias.
+Quien pueda iniciar sesión puede consultar estado, historial y apelaciones aunque no esté habilitado para reservar. Sanciones, confianza o términos nuevos pendientes de aceptación no impiden devolver ni reportar incidencias.
 
 ### Tiempo, políticas y cálculo
 
-- Los instantes se almacenan inequívocamente en UTC y se muestran en **America/Lima**. Un día son 24 horas continuas. Los plazos desde recogida son electrónicos **8 horas**, libros **14 días** y deportes **2 días**.
-- Al confirmar reserva se conservan duración, categoría, reglas versionadas, matrices y referencia de recompensa, mostradas antes de confirmar. Cambios futuros no alteran esa operación; al recoger se revisan nuevamente elegibilidad personal y aceptación vigente.
-- Desactivar un recurso o ejemplar cancela reservas no recogidas sin inasistencia; los préstamos activos siguen admitiendo devolución y el ejemplar queda NO_DISPONIBLE. No se eliminan referencias históricas.
-- Confianza y ajustes usan dos decimales y redondeo aritmético, con límites [0, 100]. Cada recompensa o restitución registra importe calculado y efectivo. La absolución devuelve una sola vez lo efectivamente descontado por su sanción, incluidos escalones, sin recalcular otras faltas.
+- Los horarios se muestran en la zona de **Lima, Perú**. Un día son 24 horas continuas; los plazos empiezan al recoger.
+- Los plazos y consecuencias mostrados al confirmar una reserva se conservan para ella; al recoger se revisan nuevamente elegibilidad personal y aceptación vigente. Si falta evidencia histórica para una restricción, se deriva a revisión en vez de presumirla.
+- Desactivar un recurso o ejemplar cancela reservas futuras sin inasistencia; los préstamos activos siguen admitiendo devolución.
+- La confianza y sus ajustes se calculan con dos decimales, redondeo aritmético y límites de 0 % a 100 %. Una absolución devuelve una sola vez el descuento efectivamente aplicado por su sanción, sin alterar otras faltas.
 - Para un mismo incidente de daño se aplica la mayor gravedad acreditada por el formulario y evidencia; descripciones equivalentes no se cobran dos veces. Faltas de tipos distintos mantienen su independencia.
 - El usuario acepta las fechas mostradas antes de confirmar; no se desplaza automáticamente la devolución por fines de semana o feriados. No se permite alterar retrospectivamente horas de recogida o devolución para evitar consecuencias.
 
-Estas reglas conforman la versión vigente. Los cambios se publican como nuevas versiones, sin sustituir el historial.
+Estas reglas describen la línea base editorial para su publicación; una revisión de esta página no cambia por sí sola el historial de publicaciones, operaciones ni aceptaciones.

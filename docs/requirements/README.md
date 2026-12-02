@@ -8,15 +8,15 @@ Esta carpeta es la **fuente de verdad de los requisitos y políticas de negocio 
 | --- | --- |
 | [Requisitos funcionales](functional.md) | Capacidades del sistema e identificadores estables `RF-xx`. |
 | [Requisitos no funcionales](non-functional.md) | Rendimiento, integridad, seguridad, persistencia, usabilidad y trazabilidad. |
-| [Reglas de negocio](business-rules.md) | Invariantes y restricciones independientes de la interfaz. |
+| [Reglas de negocio](business-rules.md) | Invariantes, transiciones, snapshots, concurrencia, auditoría y límites de implementación. |
 | [Modelo de confianza](trust-model.md) | Confianza inicial, cuatro niveles, acceso por categoría, recompensas, sanciones, acumulación y apelaciones. |
-| [Términos y condiciones](terms-and-conditions.md) | Texto de aceptación, políticas por categoría, matrices de tardanza y daño, pérdida/robo, inasistencia a reservas, sanciones y versionado. |
+| [Términos y condiciones](terms-and-conditions.md) | Única fuente editorial/publicable: obligaciones y matrices de consecuencias, directas, acceso y aceptación. |
 
 El [modelo de dominio UML](../architecture/uml/README.md) y las [vistas DDD de Structurizr](../architecture/structurizr/README.md) deben revisarse para reflejar las nuevas políticas. **Actualizar estos Markdown no actualiza automáticamente el UML, Prisma ni el código**.
 
 ## Versión vigente
 
-**Línea base de requisitos revisada al 19 de octubre de 2026.** Los valores, matrices y criterios de esta carpeta constituyen la versión vigente para el desarrollo. Se mantienen como configuración versionada y podrán modificarse en revisiones posteriores según la evolución de la aplicación.
+**Línea base revisada al 19 de octubre de 2026; consolidación editorial para la aplicación v0.2.7.** La revisión documental no altera la publicación histórica **versión 1 del registro** ni las aceptaciones personales. Las cifras publicables solo se mantienen en [términos](terms-and-conditions.md); el comportamiento técnico y los límites de acreditación se explican en [reglas de negocio](business-rules.md#contratos-técnicos-de-operación-y-publicación).
 
 Esta revisión documental no equivale a certificar que las funciones ya estén implementadas, probadas o aprobadas como normativa institucional.
 
@@ -26,9 +26,9 @@ Todo préstamo nace de una reserva CONFIRMADA de un ejemplar concreto que queda 
 
 La duración empieza en la recogida efectiva: **electrónicos 8 horas dentro del campus, libros 14 días y deportes 2 días**. Las políticas y duración se conservan al confirmar la reserva. Los cambios posteriores no modifican esa operación; la elegibilidad personal y términos vigentes se verifican nuevamente al entregar.
 
-La espera operativa para nuevas reservas es configurable por ADMINISTRADOR, inicialmente 30 minutos; cada plazo persistido conserva su vigencia. El horario semanal se detalla en el [contrato de settings](../architecture/reservation-settings-api.md); el [vencimiento automático](../architecture/reservation-expiry.md) aplica una sola variante LEVE existente por reserva, sin escalar por reiteración y conservando historial. La cancelación válida o administrativa no genera esa falta. No se modifican menciones históricas en términos publicados.
+La espera para nuevas reservas es configurable, inicialmente 30 minutos; cada plazo persistido conserva su vigencia. El horario semanal se detalla en el [contrato de settings](../architecture/reservation-settings-api.md). El [contrato de vencimiento](../architecture/reservation-expiry.md) distingue el cierre sin descuento por elegibilidad o política no acreditable de la cancelación por impedimento acreditado al plazo.
 
-Las reglas completas de acumulación, escalamiento y absolución están en [términos y condiciones](terms-and-conditions.md#8-acumulación-de-sanciones). Las suspensiones futuras usan PROGRAMADA, las efectivas ACTIVA y las terminadas FINALIZADA o ABSUELTA. Las sanciones sin suspensión se finalizan después del descuento y pueden apelarse durante 30 días desde su registro; las demás finalizadas, durante 30 días desde su finalización.
+Los detalles de acumulación, escalamiento, auditoría y absolución están en [reglas de negocio](business-rules.md#incumplimientos-confianza-y-auditoría); su explicación al usuario está en [términos](terms-and-conditions.md#8-acumulación-de-sanciones).
 
 El administrador puede finalizar un bloqueo indefinido por solución material acreditada, guardando motivo, evidencia y fecha, **sin absolver ni devolver confianza**. Un saldo Crítico sigue impidiendo reservar, aun resuelto el incidente: no existe recuperación automática ni excepción administrativa al nivel. Solo una apelación aceptada restituye el descuento efectivo correspondiente. Otras restricciones siguen vigentes.
 

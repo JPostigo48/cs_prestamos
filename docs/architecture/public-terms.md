@@ -1,6 +1,8 @@
-# Lectura pública de términos — fase 1
+# Lectura pública de términos — fase 1 (corte histórico)
 
 La autoridad de negocio es [requirements](../requirements/terms-and-conditions.md), complementada por [reglas de negocio](../requirements/business-rules.md) y [confianza](../requirements/trust-model.md). Este documento describe exclusivamente almacenamiento y lectura.
+
+> Las notas de «fase 1» y «Neon pendiente» describen el corte original, no una instrucción actual de conexión o publicación. Para v0.2.7, la revisión editorial de [términos](../requirements/terms-and-conditions.md) no equivale a la versión 1 ya conservada en el registro, a una aceptación personal ni a una publicación nueva. La procedencia incompleta de una política histórica no autoriza sustituirla con la vigente; véanse [requisitos técnicos](../requirements/business-rules.md#apelaciones-y-aceptación).
 
 - [`GET /terms/current`](../../backend/src/modules/rules/presentation/controllers/public-terms.controller.ts): público, mayor número de términos publicado en la base real, igual que elegibilidad. El contrato actual no tiene publicación programada ni estados de vigencia; no se inventan. Desempate estable por identificador.
 - [`GET /terms/versions/:versionId`](../../backend/src/modules/rules/presentation/controllers/public-terms.controller.ts): público, UUID de una versión exacta. Ambas rutas responden 404 ante ausencia; la histórica responde 400 ante UUID inválido.

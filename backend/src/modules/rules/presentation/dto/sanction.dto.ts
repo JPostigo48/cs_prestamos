@@ -71,10 +71,25 @@ export class SuspendUserDto {
     type: String,
     format: 'uuid',
     description:
-      'Clave de reintento por usuario. Igual contenido devuelve la sanción original; contenido distinto devuelve 409.',
+      'Clave de reintento por usuario (UUID insensible a mayúsculas). Igual contenido devuelve la sanción original; contenido distinto o huella histórica no verificable devuelve 409 sin nueva sanción.',
   })
   @IsUUID()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase() : value))
   requestId!: string;
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Instante acreditado del incidente oficial (RFC3339 con zona, no futuro); distinto del registro/inicio.' })
+  @ValidateIf((_o, value) => value !== undefined)
+  @IsISO8601({ strict: true })
+  @Matches(/(?:Z|[+-]\d{2}:\d{2})$/)
+  occurredAt?: string;
+  @ApiPropertyOptional({ type: String, format: 'uuid', description: 'Referencia interna única de incidente/evidencia del titular para políticas oficiales directas.' })
+  @IsOptional()
+  @IsUUID()
+  @Transform(({ value }) => (typeof value === 'string' ? value.toLowerCase() : value))
+  incidentId?: string;
+  @ApiPropertyOptional({ type: String, format: 'uuid', description: 'Versión seleccionada en el catálogo; se verifica frente a la publicación aplicable al hecho.' })
+  @IsOptional()
+  @IsUUID()
+  ruleVersionId?: string;
   @ApiPropertyOptional({
     type: String,
     format: 'date-time',

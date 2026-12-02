@@ -51,6 +51,9 @@ export interface SuspendUserData {
   ruleId: string;
   reason: string;
   requestId: string;
+  occurredAt?: Date;
+  incidentId?: string;
+  ruleVersionId?: string;
   startsAt?: Date;
   endsAt?: Date | null;
   actor: AuditActor;

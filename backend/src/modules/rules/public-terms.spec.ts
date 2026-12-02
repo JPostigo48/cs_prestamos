@@ -38,8 +38,8 @@ describe('Lectura pública de términos y comprobación previa offline', () => {
     const result = await seedRules(client(db), text, { dryRun: true });
     expect(result).toMatchObject({
       createdCategories: 3,
-      createdRules: 29,
-      createdVersions: 29,
+      createdRules: 35,
+      createdVersions: 35,
       createdTerms: 1,
     });
     expect(db.calls.every((call) => call.operation === 'select')).toBe(true);

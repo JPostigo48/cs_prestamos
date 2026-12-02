@@ -127,6 +127,7 @@ export class SanctionsController {
       ...data,
       userId,
       actor,
+      occurredAt: data.occurredAt ? new Date(data.occurredAt) : undefined,
       startsAt: data.startsAt ? new Date(data.startsAt) : undefined,
       endsAt:
         data.endsAt === undefined

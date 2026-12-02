@@ -1,11 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { describe, expect, it, vi } from 'vitest';
 // Estas pruebas no cargan secretos ni construyen conexiones compartidas.
 vi.mock('dotenv/config', () => ({}));
 import { inMemoryPrisma } from '../../../test/helpers/in-memory-prisma.js';
 import { categoryPolicyFixture } from '../../../test/helpers/category-policy-fixture.js';
 import { seedRules } from '../../../prisma/seeds/rules.seed.js';
-import { authorizeRulesSeed } from '../../../prisma/seeds/rules.runner.js';
+import { authorizeWrite, parseDestination } from '../../../prisma/scripts/common.js';
 import {
   describeOfficialPolicy,
   OFFICIAL_POLICIES,
@@ -36,13 +35,13 @@ function policy(key: string): OfficialPolicy {
 const severities = ['LEVE', 'MODERADA', 'GRAVE'];
 
 describe('Catálogo oficial de políticas 2026-10-19', () => {
-  it('prepara 29 identidades y versiones únicas sin atribuir aprobación institucional', () => {
-    expect(OFFICIAL_POLICIES).toHaveLength(29);
-    expect(new Set(OFFICIAL_POLICIES.map((p) => p.ruleId)).size).toBe(29);
-    expect(new Set(OFFICIAL_POLICIES.map((p) => p.versionId)).size).toBe(29);
-    expect(new Set(OFFICIAL_POLICIES.map((p) => p.key)).size).toBe(29);
+  it('prepara 35 identidades y versiones únicas sin atribuir aprobación institucional', () => {
+    expect(OFFICIAL_POLICIES).toHaveLength(35);
+    expect(new Set(OFFICIAL_POLICIES.map((p) => p.ruleId)).size).toBe(35);
+    expect(new Set(OFFICIAL_POLICIES.map((p) => p.versionId)).size).toBe(35);
+    expect(new Set(OFFICIAL_POLICIES.map((p) => p.key)).size).toBe(35);
     expect(text).toContain(
-      'no acredita su implementación ni una aprobación institucional externa',
+      'ni acredita aprobación institucional externa',
     );
   });
 
@@ -244,8 +243,8 @@ describe('Seed transaccional real con constructor SQL en memoria', () => {
     });
     expect(await seed(db)).toMatchObject({
       createdCategories: 1,
-      createdRules: 29,
-      createdVersions: 29,
+      createdRules: 35,
+      createdVersions: 35,
       createdTerms: 1,
     });
     const before = structuredClone(
@@ -451,7 +450,7 @@ describe('Consulta y aplicación mínima de versiones persistidas', () => {
     const active = await new PrismaRuleRepository(
       db as never,
     ).findActiveVersions();
-    expect(active).toHaveLength(29);
+    expect(active).toHaveLength(35);
     expect(active.some((v) => v.id === old.id)).toBe(false);
     expect(active.some((v) => v.id === 'new-current')).toBe(true);
   });
@@ -554,23 +553,16 @@ describe('Consulta y aplicación mínima de versiones persistidas', () => {
 });
 
 describe('Autorización previa sin conexión', () => {
-  it('no permite aplicar implícitamente ni cargar secretos', () => {
-    expect(() => authorizeRulesSeed([], undefined)).toThrow('--apply');
-    expect(() => authorizeRulesSeed(['--apply'], undefined)).toThrow(
-      'no carga archivos',
-    );
+  it('rechaza URL no aprobada y autorización implícita sin construir cliente', () => {
+    expect(() => parseDestination(undefined)).toThrow('DATABASE_URL');
+    expect(() => parseDestination('postgresql://u:p@example.invalid/test')).toThrow('loopback');
+    const local = parseDestination('postgresql://u:p@localhost/test');
+    expect(() => authorizeWrite([], local, false)).toThrow('--apply');
+    expect(() => authorizeWrite(['--apply', `--target=${local.fingerprint}`], local, false)).toThrow('writers-stopped');
   });
-  it('detiene Neon antes de construir el cliente salvo autorización explícita', () => {
-    const fictitious = 'postgresql://example.invalid/test';
-    expect(authorizeRulesSeed(['--apply'], fictitious)).toBe(fictitious);
-    expect(() =>
-      authorizeRulesSeed(['--apply'], 'postgresql://example.neon.tech/test'),
-    ).toThrow('No se ha conectado');
-    expect(
-      authorizeRulesSeed(
-        ['--apply', '--authorize-neon'],
-        'postgresql://example.neon.tech/test',
-      ),
-    ).toBe('postgresql://example.neon.tech/test');
+  it('Neon directo exige aprobación adicional; pooled nunca se admite', () => {
+    const remote = parseDestination('postgresql://u:p@ep-example.us-east-2.aws.neon.tech/test?sslmode=require');
+    expect(() => authorizeWrite(['--apply', `--target=${remote.fingerprint}`, `--writers-stopped=${remote.fingerprint}`], remote, false)).toThrow('confirmación remota');
+    expect(() => parseDestination('postgresql://u:p@ep-example-pooler.us-east-2.aws.neon.tech/test?sslmode=require')).toThrow('loopback');
   });
 });

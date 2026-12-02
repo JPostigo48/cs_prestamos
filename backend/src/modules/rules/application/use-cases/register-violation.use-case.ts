@@ -20,6 +20,8 @@ export class RegisterViolationUseCase {
       throw new NotFoundException('Regla activa no encontrada.');
     }
     const policy = readOfficialPolicyEffect(version.description);
+    if (policy?.kind === 'DIRECT')
+      throw new ConflictException('La falta directa requiere justificación, identidad de hecho y actor administrador en la ruta de sanciones.');
     if (policy && (policy.trustEffect === 'NONE' || ['REWARD', 'ACCESS', 'TRUST'].includes(policy.kind))) {
       throw new BadRequestException('La configuración de acceso o recompensa no es una falta sancionable.');
     }

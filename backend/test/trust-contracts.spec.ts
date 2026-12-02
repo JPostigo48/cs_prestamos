@@ -10,7 +10,7 @@ import {
 import request from 'supertest';
 import postgres from '@prisma/orm-postgres/runtime';
 import { Temporal } from 'temporal-polyfill/full';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { vi } from 'vitest';
 import contractJson from '../prisma/contract.json' with { type: 'json' };
 import type { PrismaService } from '../src/shared/infrastructure/prisma/prisma.service.js';
 import { inMemoryPrisma } from './helpers/in-memory-prisma.js';
@@ -22,6 +22,7 @@ import {
 } from '../src/modules/rules/presentation/dto/sanction.dto.js';
 import { ManageSanctionsUseCase } from '../src/modules/rules/application/use-cases/manage-sanctions.use-case.js';
 import { PrismaSanctionRepository } from '../src/modules/rules/infrastructure/persistence/prisma/prisma-sanction.repository.js';
+import { PrismaTermsRepository } from '../src/modules/rules/infrastructure/persistence/prisma/prisma-terms.repository.js';
 import { PrismaAppealRepository } from '../src/modules/rules/infrastructure/persistence/prisma/prisma-appeal.repository.js';
 import { PrismaUserRepository } from '../src/modules/users/infrastructure/persistence/prisma/prisma-user.repository.js';
 import { PrismaReservationRepository } from '../src/modules/loans/infrastructure/persistence/prisma/prisma-reservation.repository.js';
@@ -92,6 +93,7 @@ describe('F04/F05/F11/F12 HTTP and production repositories; isolated in-memory t
     vi.stubEnv('JWT_EXPIRES_IN', '3600s');
     enabled = true;
     db = inMemoryPrisma({
+      versiones_terminos: [],
       usuarios: [userId, otherUser, actorId].map((id) => ({
         id,
         nombre: id,
@@ -503,6 +505,24 @@ describe('F04/F05/F11/F12 HTTP and production repositories; isolated in-memory t
     await suspend(suspension({ reason: 'Otro motivo' })).expect(409);
     expect(db.rows('sanciones')).toHaveLength(3);
   });
+  it.each([['lower', 'upper'], ['upper', 'lower']] as const)(
+    'normaliza requestId %s -> %s incluso con huella histórica; no acepta contenido distinto',
+    async (stored, incoming) => {
+      const id = uuid(100);
+      const first = await suspend(suspension({ requestId: stored === 'upper' ? id.toUpperCase() : id })).expect(201);
+      const audit = db.rows('auditorias_usuario').find(r => r.accion === 'SUSPENSION_REGISTRADA')!;
+      // Simula un antecedente de la versión anterior, con huella y clave en mayúsculas.
+      if (stored === 'upper') {
+        const p = JSON.parse(audit.datosNuevos);
+        p.requestId = id.toUpperCase();
+        audit.datosNuevos = JSON.stringify(p);
+      }
+      const retry = { requestId: incoming === 'upper' ? id.toUpperCase() : id };
+      expect((await suspend(suspension(retry)).expect(201)).body.id).toBe(first.body.id);
+      await suspend(suspension({ ...retry, reason: 'Fundamento diferente' })).expect(409);
+      expect(db.rows('incumplimientos')).toHaveLength(1);
+    },
+  );
   it('serializes concurrent duplicate submissions in the transaction harness (not PostgreSQL locking)', async () => {
     const original = db.client.transaction.bind(db.client);
     let queue: Promise<unknown> = Promise.resolve();
@@ -552,7 +572,7 @@ describe('F04/F05/F11/F12 HTTP and production repositories; isolated in-memory t
   );
   it('rejects every official policy without its context and unconfigured or inactive manual suspensions', async () => {
     for (const policy of OFFICIAL_POLICIES)
-      await suspend(suspension({ ruleId: policy.ruleId })).expect(409);
+      await suspend(suspension({ ruleId: policy.ruleId })).expect(policy.kind === 'DIRECT' ? 400 : 409);
     const version = db
       .rows('versiones_regla')
       .find((r) => r.id === temporary.versionId)!;
@@ -566,6 +586,78 @@ describe('F04/F05/F11/F12 HTTP and production repositories; isolated in-memory t
     await suspend().expect(409);
     expect(db.rows('incumplimientos')).toHaveLength(0);
   });
+  it('aplica solo directas publicadas: autorización, SET_ZERO efectivo, auditoría y reintento estable', async () => {
+    const zero = OFFICIAL_POLICIES.find(p => p.key === 'R-FAL')!;
+    const direct = { ...suspension({ ruleId: zero.ruleId }), ruleVersionId: zero.versionId,
+      incidentId: uuid(400), occurredAt: new Date().toISOString() };
+    db.rows('versiones_terminos').push({
+      id: uuid(300), numero: 2, titulo: 'Publicación sintética',
+      contenido: `<!-- epcc.policy-versions/v1: ${JSON.stringify(OFFICIAL_POLICIES.map(p => p.versionId))} -->`,
+      createdAt: instant(-60000),
+    });
+    const publication = await new PrismaTermsRepository(db as unknown as PrismaService).readPublicVersion();
+    expect({ status: publication?.policiesStatus, count: publication?.policies.length, date: publication?.publishedAt }).toMatchObject({ status: 'COMPLETE', count: 35 });
+    await suspend(direct, AccessRole.OPERATOR).expect(403);
+    expect(db.rows('incumplimientos')).toHaveLength(0);
+    await suspend(suspension({ ruleId: zero.ruleId })).expect(400);
+    await suspend({ ...direct, occurredAt: new Date(Date.now() - 120000).toISOString() }).expect(409);
+    await suspend({ ...direct, ruleVersionId: uuid(401) }).expect(409);
+    const first = await suspend(direct);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    expect(first.body).toMatchObject({ ruleId: zero.ruleId, resultingTrust: 0, endsAt: null });
+    expect(first.body.violation.appliedPenalty).toBe(75);
+    expect(db.rows('prestamos')[0]!.estado).toBe('ACTIVO');
+    expect(first.body.violation.occurredAt).toBe(direct.occurredAt);
+    const again = await suspend(direct).expect(201);
+    expect(again.body.id).toBe(first.body.id);
+    expect(db.rows('incumplimientos')).toHaveLength(1);
+    await suspend({ ...direct, requestId: uuid(401) }).expect(409);
+    await suspend({ ...direct, reason: 'Hecho distinto' }).expect(409);
+    const audit = db.rows('auditorias_usuario').find(r => r.accion === 'SUSPENSION_REGISTRADA')!;
+    expect(audit.motivo).toBe(suspension().reason);
+    expect(JSON.parse(audit.datosNuevos).actorAccountId).toBe(accountId);
+    expect(JSON.parse(audit.datosNuevos)).toMatchObject({ incidentId: direct.incidentId, occurredAt: direct.occurredAt });
+  });
+  it.each([['lower', 'upper'], ['upper', 'lower']] as const)(
+    'incidente y reintento %s -> %s: legado de otra capitalización no duplica sanción',
+    async (stored, incoming) => {
+      const zero = OFFICIAL_POLICIES.find(p => p.key === 'R-FAL')!;
+      db.rows('versiones_terminos').push({
+        id: uuid(300), numero: 2, titulo: 'Publicación sintética',
+        contenido: `<!-- epcc.policy-versions/v1: ${JSON.stringify(OFFICIAL_POLICIES.map(p => p.versionId))} -->`,
+        createdAt: instant(-60000),
+      });
+      const id = uuid(400), key = uuid(100);
+      const direct = { ...suspension({ ruleId: zero.ruleId }), ruleVersionId: zero.versionId,
+        incidentId: stored === 'upper' ? id.toUpperCase() : id,
+        requestId: stored === 'upper' ? key.toUpperCase() : key,
+        occurredAt: new Date().toISOString() };
+      const first = await suspend(direct).expect(201);
+      const audit = db.rows('auditorias_usuario').find(r => r.accion === 'SUSPENSION_REGISTRADA')!;
+      if (stored === 'upper') {
+        const p = JSON.parse(audit.datosNuevos);
+        p.requestId = key.toUpperCase();
+        p.incidentId = id.toUpperCase();
+        const fingerprint = JSON.parse(p.fingerprint);
+        fingerprint.incidentId = id.toUpperCase();
+        p.fingerprint = JSON.stringify(fingerprint);
+        audit.datosNuevos = JSON.stringify(p);
+      }
+      const retry = { ...direct, requestId: incoming === 'upper' ? key.toUpperCase() : key,
+        incidentId: incoming === 'upper' ? id.toUpperCase() : id };
+      expect((await suspend(retry).expect(201)).body.id).toBe(first.body.id);
+      await suspend({ ...retry, reason: 'Otro fundamento' }).expect(409);
+      await suspend({ ...retry, requestId: uuid(401) }).expect(409);
+      // Una huella anterior irrecuperable no autoriza un nuevo castigo ni otro payload.
+      const currentAudit = db.rows('auditorias_usuario').find(r => r.accion === 'SUSPENSION_REGISTRADA')!;
+      const previous = JSON.parse(currentAudit.datosNuevos);
+      delete previous.fingerprint;
+      currentAudit.datosNuevos = JSON.stringify(previous);
+      await suspend(retry).expect(409);
+      await suspend({ ...retry, reason: 'Otro fundamento' }).expect(409);
+      expect(db.rows('incumplimientos')).toHaveLength(1);
+    },
+  );
   it('lifts an indefinite manual suspension without absolution or trust restoration, and is repeatable without duplicate audit', async () => {
     const first = await suspend(
       suspension({ ruleId: indefinite.ruleId }),

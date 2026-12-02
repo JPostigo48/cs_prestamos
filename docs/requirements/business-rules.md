@@ -2,14 +2,14 @@
 
 Las reglas de negocio expresan invariantes y restricciones del sistema de préstamos universitarios. Se complementan con los [requisitos funcionales](functional.md), el [modelo de confianza](trust-model.md) y las matrices versionadas de [términos y condiciones](terms-and-conditions.md).
 
-**Estado:** esta documentación define el comportamiento objetivo y no demuestra su implementación. Las matrices de términos y condiciones constituyen la configuración vigente de esta versión.
+**Estado:** requisitos técnicos de línea base para v0.2.7, no certificación de despliegue ni aprobación externa. Los importes publicables están en [términos](terms-and-conditions.md); la versión 1 del registro no es la versión de la aplicación.
 
 ## Usuarios y acceso
 
 | ID | Regla |
 | --- | --- |
 | RN-01 | Solo pueden solicitar acceso estudiantes, docentes y personal administrativo con vinculación vigente con la EPCC. Para estudiantes se exige imagen de carné o constancia de matrícula y verificación por operador o administrador. |
-| RN-02 | La cuenta es personal e intransferible. El acceso con Google institucional no sustituye la aprobación de la solicitud ni la aceptación de términos vigentes. |
+| RN-02 | La cuenta es personal e intransferible. Google institucional no está habilitado actualmente; si se habilita, autenticar no sustituirá la aprobación ni la aceptación personal. |
 
 ## Inventario, reservas y préstamos
 
@@ -50,7 +50,7 @@ Las reglas de negocio expresan invariantes y restricciones del sistema de prést
 | --- | --- |
 | RN-21 | La suspensión temporal o indefinida procede de la **versión exacta de la regla**, categoría y gravedad aplicables. Se conserva el tiempo total de sanción aun cuando la regla cambie después. |
 | RN-22 | Una sanción conserva usuario, incumplimiento, versión de regla, categoría, gravedad, responsable o proceso automático, inicio, fin o condición indefinida y confianza antes/después. |
-| RN-23 | Las restricciones efectivas impiden reservas y recogidas, cancelan reservas no recogidas sin inasistencia y no impiden devolver préstamos activos. |
+| RN-23 | Las restricciones efectivas acreditadas impiden nuevas reservas y recogidas y no impiden devolver préstamos activos. El bloqueo institucional no cancela de inmediato las reservas confirmadas. Un impedimento acreditado al plazo cancela sin inasistencia y libera la ocupación; si elegibilidad o política al plazo no es acreditable, se registra VENCIDA con el motivo de inasistencia no acreditable, se libera la ocupación y no se aplica descuento. |
 | RN-24 | Solo el titular puede apelar una vez por sanción PROGRAMADA o ACTIVA, o durante 30 días desde su finalización; para sanciones sin suspensión, desde su registro. La revisión no suspende efectos. |
 | RN-25 | Solo una cuenta con rol **ADMINISTRADOR** puede resolver apelaciones y debe conservar fecha, decisión y fundamento; el administrador también posee los permisos del operador. |
 | RN-26 | Una apelación aceptada absuelve **esa sanción**, levanta **su bloqueo** y restituye el **descuento efectivo de confianza asociado a ella**. Una apelación rechazada mantiene la consecuencia y no habilita una segunda apelación. |
@@ -62,9 +62,9 @@ Las reglas de negocio expresan invariantes y restricciones del sistema de prést
 
 | ID | Regla |
 | --- | --- |
-| RN-30 | Recogida desde la hora pactada hasta su plazo persistido inclusive. La configuración de espera y horario solo afecta nuevas reservas. Después corresponde VENCIDA y una sola sanción LEVE existente, sin escalamiento por reiteración y conservando historial; véase el [contrato operativo](../architecture/reservation-expiry.md). |
+| RN-30 | Recogida desde la hora pactada hasta su plazo persistido inclusive. Espera y horario solo afectan nuevas reservas. Con inasistencia acreditada corresponde VENCIDA y una sola sanción por reserva: para la línea base, primera/segunda/tercera y posteriores inasistencias no absueltas del mismo titular dentro de 30 días móviles (extremo inicial excluido) descuentan 2/3/5 puntos, sin suspensión. Si no puede acreditarse, aplica RN-23. No cuentan cancelaciones válidas; las reservas legacy conservan la variante de su publicación sin escala retroactiva. Véase el [contrato de vencimiento](../architecture/reservation-expiry.md). |
 | RN-31 | Un estudiante debe aportar al registrarse carné o constancia de matrícula; un **operador o administrador** valida la evidencia antes de aprobar la cuenta. |
-| RN-32 | El sistema permite acceso con Google mediante correo institucional `@unsa.edu.pe`; autenticar no equivale a estar aprobado ni habilitado para préstamos. |
+| RN-32 | Si se habilita Google institucional `@unsa.edu.pe`, autenticar no equivaldrá a estar aprobado ni habilitado para préstamos. |
 | RN-33 | Un administrador puede ejecutar todas las funciones del operador. `TipoUsuario` (estudiante, docente, administrativo) y `RolAcceso` (usuario, operador, administrador) representan dimensiones distintas. |
 | RN-34 | La categoría conserva **duración máxima, niveles admitidos y penalización de referencia** para recompensa por puntualidad. |
 | RN-35 | Una devolución puntual, completa y sin faltas concede una recompensa de **10 % de la penalización de referencia de la categoría**; el porcentaje final no supera 100. |
@@ -102,3 +102,33 @@ La política exacta se centraliza en [términos y condiciones](terms-and-conditi
 | RN-58 | La aceptación de términos al registrarse se vincula a la solicitud y después al usuario aprobado, sin exigir que ya exista una cuenta aprobada para aceptar. |
 
 Los requisitos definen la versión normativa del producto; diagramas y código deben representar estas reglas, no redefinirlas.
+
+## Contratos técnicos de operación y publicación
+
+Los detalles siguientes se separan del texto de aceptación. La [arquitectura de publicaciones](../architecture/public-terms.md), el [contrato de inasistencia](../architecture/reservation-expiry.md) y la [integración de episodios](../architecture/loan-episodes-integration.md) clasifican implementación y límites históricos.
+
+### Estados, snapshot y tiempo
+
+- Reserva CONFIRMADA → RECOGIDA, CANCELADA o VENCIDA, terminales. Préstamo ACTIVO al recoger → FINALIZADO por devolución o CERRADO_POR_INCIDENCIA por pérdida/robo; mora es condición del préstamo ACTIVO. Ejemplar DISPONIBLE → RESERVADO → PRESTADO; solo retorna a DISPONIBLE si está apto y habilitado; si no, NO_DISPONIBLE. Reserva recogida y préstamo consumen un único cupo del estudiante; no hay préstamo PLANIFICADO independiente.
+- Al confirmar se conservan duración, categoría, referencia de recompensa, publicación y reglas/matrices aplicables; fechaFin es recogida efectiva más duración conservada. Configuración posterior no reescribe el snapshot. Horario semanal y espera inicial de 30 minutos son configurables para reservas nuevas. Al recoger se verifica de nuevo elegibilidad y aceptación sin ampliar ventana.
+- Instantes almacenados en UTC y presentados en America/Lima; recogida en [hora pactada, límite persistido] inclusive y mora estrictamente después de fechaFin. Un día equivale a 24 horas continuas. No desplazar plazos por feriados ni alterar fechas retrospectivamente.
+- Cancelaciones válidas, indisponibilidad e impedimentos acreditados al plazo no causan inasistencia. Si no se puede acreditar elegibilidad o política al plazo, se cierra como VENCIDA sin descuento, se libera la ocupación y se conservan las sanciones completas ya acreditadas. Una reserva cerrada no se vuelve a encolar al reiniciar ni abre un proceso sancionador retrospectivo automático. Un fallo persistente de escritura puede dejar el cierre en reintento.
+
+### Idempotencia, atomicidad y bloqueos
+
+- Confirmar, recoger, cancelar, vencer y cerrar son transiciones condicionadas y atómicas; un reintento no duplica falta, descuento, recompensa o liberación. El cierre se deduplica por préstamo y **clave de solicitud** con actor/huella coherentes; esa clave no identifica globalmente todos los hechos de la misma naturaleza.
+- Adquirir guardias de inventario/publicación antes de filas, luego usuario y préstamo, sin invertir orden. Transición, snapshot, inspección/evidencia, episodio, sanción, ajustes, calendario, recompensa, ejemplar y auditoría relacionados se confirman juntos o se revierten; no confirmar un cierre parcial tras error del motor.
+- Vencimiento con inasistencia acreditada: una sola variante de la publicación aplicable conforme a RN-30. Las reservas sin referencia solo usan la publicación histórica acreditable al crearse, nunca reglas actuales. Una publicación legacy que solo acredita LEVE no autoriza escalones posteriores.
+
+### Incumplimientos, confianza y auditoría
+
+- Una mora por préstamo, con umbrales exclusivos al inicio y reconstrucción desde categoría histórica. Al escalar aplicar solo diferencias de objetivo nominal y duración total. Conservar instante efectivo del umbral distinto del registro tardío; devolución o pérdida confirmada detienen escalamiento y no repiten cargo.
+- Daño: inspección de componentes y máxima gravedad acreditada del mismo incidente, sin duplicar descripciones equivalentes. Pérdida/robo: cierre sin devolución ni recompensa ficticias, conservando mora anterior. Ninguna de las dos rehabilita automáticamente el ejemplar.
+- Faltas independientes acumulan descuentos y suspensiones consecutivas, ordenadas por registro y desempate por identificador. PROGRAMADA no bloquea por sí sola; ACTIVA sí; cero días queda FINALIZADA tras descuento. Una indefinida empieza inmediatamente y no pausa temporales. Ampliar tramo no terminado desplaza siguientes; si terminó, agregar solo diferencia al final. Absolver quita tiempo restante y adelanta siguientes desde resolución, sin devolver días cumplidos; conservar fechas anteriores/nuevas y motivo.
+- Confianza: dos decimales, redondeo aritmético y [0, 100]. Conservar objetivo nominal, incremento, descuento efectivo y saldos; al establecer cero el efectivo es el saldo anterior. No cobrar posteriormente puntos truncados por saldo cero. Recompensa una vez por devolución puntual sin faltas, con referencia capturada; restitución una vez del descuento efectivo sin superar 100.
+- Sanción: usuario, regla/versión, categoría, gravedad, responsable o proceso, fechas y efecto; ajustes y auditoría separados sin reescribir sanciones anteriores. **Límite actual:** la idempotencia por clave de solicitud de una directa no es unicidad global del hecho; fecha y evidencia no se persisten en el historial de ajustes. No presentar esos campos como ya disponibles allí.
+
+### Apelaciones y aceptación
+
+- Una apelación motivada por sanción PROGRAMADA/ACTIVA o hasta 30 días tras finalizar; sin suspensión, desde registro. EN_REVISION no suspende efectos; administrador resuelve con fundamento aunque termine durante la revisión. No se acredita SLA de 72 horas ni alertas automáticas. Rechazar mantiene efectos; aceptar ABSUELTA, levanta solo su restricción pendiente y restituye descuento efectivo una vez sin eliminar otras faltas. Cierre material administrativo de indefinida no absuelve ni repone confianza.
+- Publicación nueva e inmutable para cambios aplicables; conservar versiones y aceptaciones previas. Vincular aceptación **personal** de registro a solicitud y, tras aprobar, al usuario: carga/publicación administrativa inicial no crea aceptación personal ficticia. Nuevas operaciones requieren aceptación vigente; devolución e incidencias siguen disponibles. El registro puede no acreditar versiones anteriores: no afirmar ejecución retroactiva ni reemplazar referencia ausente por puntero vigente. Las directas existen desde versiones que las publicaron.

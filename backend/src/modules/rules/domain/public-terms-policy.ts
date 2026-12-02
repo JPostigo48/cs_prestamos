@@ -1,5 +1,5 @@
 import {
-  OFFICIAL_POLICIES,
+  LEGACY_OFFICIAL_POLICIES,
   OFFICIAL_POLICY_RELEASE,
   OFFICIAL_TERMS_NUMBER,
   OFFICIAL_TERMS_TITLE,
@@ -45,7 +45,7 @@ export function termsPolicyManifest(
     terms.number === OFFICIAL_TERMS_NUMBER &&
     terms.title === OFFICIAL_TERMS_TITLE
   )
-    return { ids: OFFICIAL_POLICIES.map((p) => p.versionId), legacy: true };
+    return { ids: LEGACY_OFFICIAL_POLICIES.map((p) => p.versionId), legacy: true };
   return null;
 }
 
@@ -186,6 +186,7 @@ export function projectPublicPolicy(
       'DAMAGE',
       'LOSS',
       'NO_SHOW',
+      'DIRECT',
       'REWARD',
       'ACCESS',
       'TRUST',
@@ -206,7 +207,7 @@ export function projectPublicPolicy(
   if (!criteria || !Number.isFinite(penalty)) return null;
   if (
     metadata.trustEffect === 'SET_ZERO' &&
-    (!['DAMAGE', 'LOSS'].includes(String(metadata.kind)) ||
+    (!['DAMAGE', 'LOSS', 'DIRECT'].includes(String(metadata.kind)) ||
       penalty !== 0 ||
       row.tipoSuspension !== 'INDEFINIDA' ||
       row.diasSuspension !== null)

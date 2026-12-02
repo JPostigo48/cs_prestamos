@@ -34,6 +34,8 @@ import { AuthGuard } from '../../../auth/presentation/guards/auth.guard.js';
 import { RolesGuard } from '../../../auth/presentation/guards/roles.guard.js';
 import { Roles } from '../../../auth/presentation/decorators/roles.decorator.js';
 import { AccessRole } from '../../../auth/domain/entities/access-account.js';
+import { readOfficialPolicyEffect } from '../../domain/official-policy.catalog.js';
+import { TermsRepository } from '../../domain/repositories/terms.repository.js';
 
 @ApiTags('Reglas y términos')
 @Controller('rules')
@@ -45,6 +47,7 @@ export class RulesController {
     private readonly updateRule: UpdateRuleUseCase,
     private readonly setRuleStatus: SetRuleStatusUseCase,
     private readonly listActiveRules: ListActiveRulesUseCase,
+    private readonly terms: TermsRepository,
   ) {}
 
   @ApiHttpErrors(400)
@@ -91,5 +94,19 @@ export class RulesController {
   @ApiExtension('x-implementation-status', 'implemented')
   listActive() {
     return this.listActiveRules.execute();
+  }
+
+  @Get('direct')
+  @ApiOkResponse({ type: [RuleVersionResponseDto] })
+  @ApiOperation({ summary: 'Listar únicamente políticas vigentes de aplicación directa' })
+  @ApiExtension('x-implementation-status', 'implemented')
+  async listDirect() {
+    const publication = await this.terms.readPublicVersion();
+    if (!publication || publication.policiesStatus !== 'COMPLETE' || !publication.publishedAt ||
+      Date.parse(publication.publishedAt) > Date.now()) return [];
+    const published = new Set(publication.policies.filter(p => p.kind === 'DIRECT').map(p => p.id));
+    const versions = await this.listActiveRules.execute();
+    return versions.filter((version) => published.has(version.id) &&
+      readOfficialPolicyEffect(version.description)?.kind === 'DIRECT');
   }
 }

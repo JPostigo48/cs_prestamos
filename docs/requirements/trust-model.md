@@ -1,6 +1,6 @@
 # Modelo de confianza
 
-Este documento especifica la confianza de los usuarios, las restricciones por categoría, las recompensas y el efecto de faltas, sanciones y apelaciones. Se trata de reglas de dominio **vigentes**, no de una declaración de implementación. La configuración numérica de las sanciones reside en las [versiones de términos y reglas](terms-and-conditions.md).
+Este documento especifica la confianza y sus invariantes técnicos; no certifica despliegue. Las matrices publicables están únicamente en [términos y condiciones](terms-and-conditions.md). La revisión editorial para v0.2.7 no sustituye la versión 1 conservada en el registro.
 
 **Límite de dominio:** Confianza es un contexto delimitado de soporte que referencia al usuario mediante `usuarioId`. Administra `PerfilConfianza`, sanciones y apelaciones. Las apelaciones son parte de ese contexto porque revisan sanciones y no constituyen, en esta versión, un contexto independiente.
 
@@ -19,27 +19,15 @@ El nivel se **deriva** del porcentaje; no debe introducirse una segunda fuente d
 
 ## Acceso permitido según categoría
 
-Cada categoría guarda explícitamente los niveles a los que permite acceder. Configuración inicial vigente para desarrollo, conforme a [términos y condiciones](terms-and-conditions.md#3-categorías-duración-y-acceso), sin acreditar aprobación institucional externa:
-
-| Categoría | Excelente | Confiable | En observación | Crítico |
-| --- | :---: | :---: | :---: | :---: |
-| Electrónicos | Sí | Sí | No | No |
-| Libros | Sí | Sí | Sí | No |
-| Deportes | Sí | Sí | Sí | No |
+Cada categoría guarda explícitamente los niveles permitidos. La única tabla editorial de acceso inicial está en [términos y condiciones](terms-and-conditions.md#3-categorías-duración-y-acceso); ello no acredita aprobación institucional externa.
 
 La tabla es una **configuración inicial**, no una condición codificada dentro de las entidades. El administrador podrá modificar la política persistida y versionada para nuevas solicitudes. La elegibilidad se determina además por aprobación institucional, aceptación vigente de términos, disponibilidad, límites simultáneos y restricciones de sanciones. Una sanción activa puede bloquear aunque el nivel permita una categoría.
 
 ## Recompensa por devolución correcta
 
-Una devolución **puntual, completa y sin daño o incidencia** recompensa al usuario con el **10 % del porcentaje de penalización de referencia de la categoría del ejemplar**, sin sobrepasar 100 puntos.
+Una devolución **puntual, completa y sin daño o incidencia** recompensa al usuario con el **10 % de la penalización de referencia de la categoría del ejemplar**, sin sobrepasar 100 puntos. La [tabla editorial por categoría](terms-and-conditions.md#9-recompensa-por-devolución-puntual-y-sin-faltas) se mantiene solo en términos.
 
-| Categoría | Penalización de referencia inicial | Recompensa por devolución correcta |
-| --- | ---: | ---: |
-| Electrónicos | 30 puntos | **+3 puntos** |
-| Libros | 10 puntos | **+1 punto** |
-| Deportes | 10 puntos | **+1 punto** |
-
-La penalización de referencia debe quedar **persistida por categoría/política** y puede variar mediante una versión posterior. La fuente normativa es [términos y condiciones, sección 9](terms-and-conditions.md#9-recompensa-por-devolución-puntual-y-sin-faltas), no la maqueta. No debe confundirse «10 % de la penalización» con «recuperar el 10 % de la confianza que le quede al usuario».
+La referencia debe quedar **persistida por categoría/política** y puede variar mediante una versión posterior. No debe confundirse «10 % de la penalización» con «recuperar el 10 % de la confianza que le quede al usuario».
 
 - Si hubo tardanza, daño, falta de piezas, pérdida o robo, **no hay recompensa** por esa devolución.
 - Si existe un único préstamo devuelto correctamente, se aplica una sola recompensa; no se recompensa una mera reserva cancelada.
@@ -52,7 +40,7 @@ Las faltas se clasifican en **reglas independientes**:
 1. **Devolución tardía:** se detecta automáticamente desde el instante en que vence el préstamo, **sin tolerancia**. La gravedad puede aumentar por tiempo transcurrido.
 2. **Daño o piezas faltantes:** el operador consigna el estado en un formulario al recibir el ejemplar. El sistema determina la gravedad y consecuencia según la regla vigente.
 3. **Pérdida o robo:** se registra como incidente independiente; lleva la confianza a cero y provoca bloqueo indefinido hasta resolución o apelación aceptada.
-4. **Reserva no recogida:** al superar el plazo persistido se registra VENCIDA, se conserva historial y se aplica una sola vez la variante LEVE publicada aplicable, sin escalamiento por reiteración. Véase el [contrato operativo y migración pendiente](../architecture/reservation-expiry.md).
+4. **Reserva no recogida:** si la inasistencia puede acreditarse, se registra VENCIDA y se aplica una sola variante de la publicación aplicable. Ante un impedimento acreditado al plazo se cancela sin inasistencia; si no puede acreditarse la elegibilidad o la política, se cierra como VENCIDA, se libera la ocupación y no se aplica descuento. Se conservan las sanciones acreditadas y los antecedentes legacy de la regla 29; véase el [contrato de vencimiento](../architecture/reservation-expiry.md).
 
 Cada consecuencia depende de **regla, categoría, grado de falta y versión vigente**. Las tablas numéricas están en [términos y condiciones](terms-and-conditions.md).
 
@@ -90,7 +78,7 @@ La finalización por vencimiento y la absolución son estados diferentes; en amb
 ## Apelaciones
 
 - Solo el titular puede apelar una vez por sanción PROGRAMADA o ACTIVA, o durante 30 días desde su finalización; para faltas sin suspensión, desde su registro. Debe aportar motivo.
-- Solo un **administrador** resuelve con fecha y fundamento dentro de 72 horas continuas; el retraso genera aviso, no absolución automática.
+- Solo un **administrador** resuelve con fecha y fundamento. No está acreditado un plazo de 72 horas ni aviso automático; el tiempo por sí solo no absuelve.
 - EN_REVISION no suspende efectos ni el calendario de la sanción y debe resolverse aunque esta finalice.
 - Una apelación rechazada no concede otra oportunidad por la misma sanción: continúa la consecuencia original.
 - Una apelación aceptada marca la sanción como **absuelta**, levanta **su propia** restricción y **restituye los puntos de confianza efectivamente descontados por ella**, sin superar 100.
@@ -105,8 +93,8 @@ Todo préstamo nace de una reserva CONFIRMADA de un ejemplar concreto que queda 
 
 La duración empieza en la recogida efectiva: **electrónicos 8 horas dentro del campus, libros 14 días y deportes 2 días**. Las políticas y duración se conservan al confirmar la reserva. Los cambios posteriores no modifican esa operación; la elegibilidad personal y términos vigentes se verifican nuevamente al entregar.
 
-La ventana de recogida usa el plazo persistido; la espera de nuevas reservas es configurable, inicialmente 30 minutos. No se recalculan reservas anteriores ni criterios sancionadores versionados. Después corresponde VENCIDA y una sola inasistencia LEVE existente, sin escalamiento por repetición, conforme al [contrato operativo y migración pendiente](../architecture/reservation-expiry.md). La cancelación válida o administrativa no genera esa falta.
+La ventana de recogida usa el plazo persistido; la espera de nuevas reservas es configurable, inicialmente 30 minutos. No se recalculan reservas anteriores ni criterios sancionadores versionados. Tras vencer y acreditar elegibilidad se aplica una sola variante de la publicación de la reserva: en la línea base, 2/3/5 puntos según inasistencias no absueltas dentro de 30 días móviles, sin suspensión; en snapshots legacy solo la variante histórica acreditada. Los casos dudosos se revisan sin descuento. La cancelación válida o administrativa no genera falta.
 
-Las reglas completas de acumulación, escalamiento y absolución están en [términos y condiciones](terms-and-conditions.md#8-acumulación-de-sanciones). Las suspensiones futuras usan PROGRAMADA, las efectivas ACTIVA y las terminadas FINALIZADA o ABSUELTA. Las sanciones sin suspensión se finalizan después del descuento y pueden apelarse durante 30 días desde su registro; las demás finalizadas, durante 30 días desde su finalización.
+Las reglas técnicas de acumulación, escalamiento y absolución están en [reglas de negocio](business-rules.md#incumplimientos-confianza-y-auditoría). Las suspensiones futuras usan PROGRAMADA, las efectivas ACTIVA y las terminadas FINALIZADA o ABSUELTA. Las sanciones sin suspensión se finalizan después del descuento y pueden apelarse durante 30 días desde su registro; las demás finalizadas, durante 30 días desde su finalización.
 
 El administrador puede finalizar un bloqueo indefinido por solución material acreditada, guardando motivo, evidencia y fecha, **sin absolver ni devolver confianza**. Un saldo Crítico sigue impidiendo reservar, aun resuelto el incidente: no existe recuperación automática ni excepción administrativa al nivel. Solo una apelación aceptada restituye el descuento efectivo correspondiente. Otras restricciones siguen vigentes.

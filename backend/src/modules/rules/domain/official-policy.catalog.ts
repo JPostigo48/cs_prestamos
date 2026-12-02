@@ -9,7 +9,7 @@ export type CategoryKey = 'ELECTRONICOS' | 'LIBROS' | 'DEPORTES';
 export type Severity = 'LEVE' | 'MODERADA' | 'GRAVE';
 export type TrustEffect = 'DISCOUNT' | 'SET_ZERO' | 'NONE';
 type PolicyKind =
-  'LATENESS' | 'DAMAGE' | 'LOSS' | 'NO_SHOW' | 'REWARD' | 'ACCESS' | 'TRUST';
+  'LATENESS' | 'DAMAGE' | 'LOSS' | 'NO_SHOW' | 'DIRECT' | 'REWARD' | 'ACCESS' | 'TRUST';
 
 export const OFFICIAL_CATEGORIES = [
   { key: 'ELECTRONICOS', name: 'Electrónicos', days: 0, hours: 8 },
@@ -113,7 +113,9 @@ function sanction(
           ? '6-regla-r-dan-daño-o-piezas-faltantes'
           : kind === 'LOSS'
             ? '7-regla-r-per-pérdida-o-robo'
-            : 'regla-r-res-inasistencia-a-una-reserva',
+            : kind === 'NO_SHOW'
+              ? 'regla-r-res-inasistencia-a-una-reserva'
+              : `regla-${key.toLowerCase()}`,
     ),
   };
 }
@@ -325,7 +327,25 @@ policies.push(
   ),
 );
 
+// Slots nuevos: nunca reutilizar identidades históricas ni la regla legacy de extracción.
+const directRules = [
+  { key: 'R-SUP', penalty: 50, days: 90, condition: 'Suplantación de identidad acreditada.' },
+  { key: 'R-FAL', penalty: 0, days: null, condition: 'Falsificación acreditada.' },
+  { key: 'R-CUE', penalty: 30, days: 30, condition: 'Cesión de cuenta acreditada.' },
+  { key: 'R-CES', penalty: 20, days: 15, condition: 'Cesión no autorizada del recurso acreditada.' },
+  { key: 'R-LUC', penalty: 30, days: 30, condition: 'Lucro con recurso acreditado.' },
+  { key: 'R-USO', penalty: 30, days: 30, condition: 'Uso indebido acreditado, distinto del daño material del mismo hecho.' },
+] as const;
+for (const [index, rule] of directRules.entries()) {
+  policies.push(sanction(51 + index, 'DIRECT', rule.key, null, null,
+    { condition: rule.condition }, rule.penalty, rule.days,
+    rule.key === 'R-FAL' ? 'SET_ZERO' : 'DISCOUNT'));
+}
+
 export const OFFICIAL_POLICIES: readonly OfficialPolicy[] = policies;
+export const LEGACY_OFFICIAL_POLICIES: readonly OfficialPolicy[] = policies.filter(
+  (policy) => policy.kind !== 'DIRECT',
+);
 export const POLICY_DESCRIPTION_FORMAT = 'epcc.official-policy/v1';
 
 export function describeOfficialPolicy(
@@ -371,6 +391,7 @@ export function readOfficialPolicyEffect(
     'DAMAGE',
     'LOSS',
     'NO_SHOW',
+    'DIRECT',
     'REWARD',
     'ACCESS',
     'TRUST',
@@ -381,7 +402,8 @@ export function readOfficialPolicyEffect(
   if (
     data.trustEffect === 'SET_ZERO' &&
     data.kind !== 'LOSS' &&
-    data.kind !== 'DAMAGE'
+    data.kind !== 'DAMAGE' &&
+    data.kind !== 'DIRECT'
   )
     throw new Error('Efecto de confianza incompatible.');
   return {

@@ -37,6 +37,7 @@ import {
   scheduleSanction,
 } from '../../../domain/entities/sanction-schedule.js';
 import { readOfficialPolicyEffect } from '../../../domain/official-policy.catalog.js';
+import { PrismaTermsRepository } from './prisma-terms.repository.js';
 
 type Runtime = Pick<ReturnType<PrismaService['client']['runtime']>, 'query'>;
 type SanctionRow = {
@@ -75,6 +76,26 @@ function payload(value: string | null): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** Las huellas anteriores guardaban UUID con la capitalización recibida. Solo se
+ * normalizan huellas completas y reconocibles; nunca se infiere un campo ausente. */
+function canonicalFingerprint(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const fields: unknown = JSON.parse(value);
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return null;
+    const p = fields as Record<string, unknown>;
+    if (Object.keys(p).sort().join(',') !==
+      'endsAt,incidentId,occurredAt,reason,ruleId,ruleVersionId,startsAt' ||
+      JSON.stringify(p) !== value ||
+      typeof p.ruleId !== 'string' || typeof p.reason !== 'string' ||
+      !['incidentId', 'ruleVersionId', 'occurredAt', 'startsAt'].every(k => p[k] === null || typeof p[k] === 'string') ||
+      !(p.endsAt === null || p.endsAt === 'UNSPECIFIED' || typeof p.endsAt === 'string')) return null;
+    return JSON.stringify({ ...p,
+      incidentId: typeof p.incidentId === 'string' ? p.incidentId.toLowerCase() : null,
+    });
+  } catch { return null; }
 }
 
 export class RestrictionPolicyConflict extends ConflictException {
@@ -414,9 +435,14 @@ export class PrismaSanctionRepository implements SanctionRepository {
       await lockPublishedLoanPolicy(this.prisma, tx);
       const user = await this.lockUser(data.userId, tx);
       await lockCirculationScope(this.prisma, tx, data.userId);
+      const requestId = data.requestId.toLowerCase();
+      const incidentId = data.incidentId?.toLowerCase() ?? null;
       const fingerprint = JSON.stringify({
         ruleId: data.ruleId,
         reason: data.reason,
+        occurredAt: data.occurredAt?.toISOString() ?? null,
+        incidentId,
+        ruleVersionId: data.ruleVersionId ?? null,
         startsAt: data.startsAt?.toISOString() ?? null,
         endsAt:
           data.endsAt === undefined
@@ -426,12 +452,13 @@ export class PrismaSanctionRepository implements SanctionRepository {
       const retry = (await this.auditRows(data.userId, tx)).find(
         (a) =>
           a.accion === 'SUSPENSION_REGISTRADA' &&
-          payload(a.datosNuevos).requestId === data.requestId,
+          typeof payload(a.datosNuevos).requestId === 'string' &&
+          (payload(a.datosNuevos).requestId as string).toLowerCase() === requestId,
       );
       if (retry) {
         const p = payload(retry.datosNuevos);
         if (
-          p.fingerprint !== fingerprint ||
+          canonicalFingerprint(p.fingerprint) !== fingerprint ||
           p.actorAccountId !== data.actor.accountId
         )
           throw new ConflictException(
@@ -446,6 +473,15 @@ export class PrismaSanctionRepository implements SanctionRepository {
             'El antecedente de reintento no tiene una sanción consultable.',
           );
         return existing;
+      }
+      if (incidentId) {
+        // La fila del titular bloqueada serializa otras claves y otras clasificaciones.
+        const sameIncident = (await tx.query(this.prisma.sql.public.auditorias_usuario
+          .select('datosNuevos').where((r, f) => f.eq(r.usuarioId, data.userId))
+          .where((r, f) => f.eq(r.accion, 'SUSPENSION_REGISTRADA')).build()))
+          .some(a => typeof payload(a.datosNuevos).incidentId === 'string' &&
+            (payload(a.datosNuevos).incidentId as string).toLowerCase() === incidentId);
+        if (sameIncident) throw new ConflictException('El incidente ya tiene una sanción registrada para este titular.');
       }
       const rules = await tx.query(
         this.prisma.sql.public.reglas_uso
@@ -471,12 +507,25 @@ export class PrismaSanctionRepository implements SanctionRepository {
       if (!version)
         throw new NotFoundException('Versión activa no encontrada.');
       const policy = readOfficialPolicyEffect(version.descripcion);
-      if (policy)
+      if (policy && policy.kind !== 'DIRECT')
         throw new ConflictException(
           'Esta política no admite suspensión manual sin su contexto específico.',
         );
+      if (policy?.kind === 'DIRECT') {
+        const publication = await new PrismaTermsRepository(this.prisma).forTransaction(tx).readPublicVersion();
+        if (!data.occurredAt || !Number.isFinite(data.occurredAt.getTime()) ||
+          data.occurredAt.getTime() > Date.now() || !data.incidentId || !data.ruleVersionId || !data.reason.trim())
+          throw new BadRequestException('La sanción oficial requiere fecha del hecho no futura, versión seleccionada, incidente y fundamento.');
+        // El modelo no garantiza una secuencia de publicaciones histórica completa:
+        // solo puede probarse la pertenencia desde la publicación actual.
+        if (!publication || publication.policiesStatus !== 'COMPLETE' || !publication.publishedAt ||
+          Date.parse(publication.publishedAt) > data.occurredAt.getTime() ||
+          data.ruleVersionId !== version.id ||
+          !publication.policies.some((p) => p.id === version.id && p.ruleId === data.ruleId && p.kind === 'DIRECT'))
+          throw new ConflictException('El hecho o la versión seleccionada no están acreditados por la publicación vigente; no se aplican versiones retrospectivamente.');
+      }
       const penalty = Number(version.penalizacionPorcentual);
-      if (!Number.isFinite(penalty) || penalty <= 0 || penalty > 100)
+      if (!Number.isFinite(penalty) || (policy?.trustEffect === 'SET_ZERO' ? penalty !== 0 : penalty <= 0 || penalty > 100))
         throw new ConflictException(
           'La versión no configura una penalización manual válida.',
         );
@@ -530,9 +579,11 @@ export class PrismaSanctionRepository implements SanctionRepository {
           'El fin solicitado no coincide con la duración de la política versionada.',
         );
       const previousTrust = Number(user.confianza);
+      if (policy?.trustEffect === 'SET_ZERO' && (version.tipoSuspension !== SuspensionType.INDEFINITE || version.diasSuspension !== null))
+        throw new ConflictException('La política a cero requiere bloqueo indefinido.');
       const { appliedPenalty, resultingTrust } = calculateTrustPenalty(
         previousTrust,
-        penalty,
+        policy?.trustEffect === 'SET_ZERO' ? previousTrust : penalty,
       );
       const violation = (
         await tx.query(
@@ -542,7 +593,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
                 usuarioId: data.userId,
                 reglaId: data.ruleId,
                 versionReglaId: version.id,
-                fecha: this.instant(now),
+                fecha: this.instant(policy?.kind === 'DIRECT' ? data.occurredAt! : now),
                 penalizacionAplicada: appliedPenalty.toFixed(2),
               },
             ])
@@ -595,10 +646,12 @@ export class PrismaSanctionRepository implements SanctionRepository {
         {
           sanctionId: sanction.id,
           incumplimientoId: violation.id,
-          requestId: data.requestId,
+          requestId,
           fingerprint,
           ruleId: data.ruleId,
           ruleVersionId: version.id,
+          incidentId: policy?.kind === 'DIRECT' ? incidentId : null,
+          occurredAt: policy?.kind === 'DIRECT' ? data.occurredAt!.toISOString() : null,
           schedule,
           confianza: resultingTrust,
           cancelledReservationIds: cancelled,
@@ -617,6 +670,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
     reason: string,
     now: Date,
     reservationId?: string,
+    forceEligibleAt?: Date,
   ) {
     await assertLoanSchema(this.prisma, ['copyPhysicalState'], 'reservations.releaseForSanction', tx);
     const suspended = await hasEffectiveUserRestriction(
@@ -626,7 +680,7 @@ export class PrismaSanctionRepository implements SanctionRepository {
       now,
     );
     let query = this.prisma.sql.public.reservas
-        .select('id', 'ejemplarId', 'fechaRecogida')
+        .select('id', 'ejemplarId', 'fechaRecogida', 'fechaLimiteRecogida')
         .where((r, f) => f.eq(r.usuarioId, userId))
         .where((r, f) => f.eq(r.estado, 'CONFIRMADA'));
     if (reservationId) query = query.where((r, f) => f.eq(r.id, reservationId));
@@ -638,6 +692,12 @@ export class PrismaSanctionRepository implements SanctionRepository {
     for (const candidate of candidates
       .filter((r) => r.fechaRecogida === null)
       .sort((a, b) => a.id.localeCompare(b.id))) {
+      if (forceEligibleAt) {
+        if (!candidate.fechaLimiteRecogida ||
+          instantToDate(candidate.fechaLimiteRecogida) < forceEligibleAt) continue;
+        reservations.push(candidate);
+        continue;
+      }
       if (!suspended) {
         const allowed = await copyTrustAllowed(this.prisma, tx, userId, candidate.ejemplarId, categoryCache);
         if (allowed === null && reservationId)
