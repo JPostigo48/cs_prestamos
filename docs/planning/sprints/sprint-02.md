@@ -1,14 +1,26 @@
 ---
 sprint: 2
-name: Primer flujo funcional
-status: planned
+name: Fase 3 — consolidación, optimización y culminación
+status: in_progress
 version: v0.2.0
 commit_prefix: v0.2.0
 ---
 
-# Sprint 2 — Primer flujo funcional
+# Sprint 2 — Fase 3: consolidación, optimización y culminación
 
 ## Objetivo
+
+Consolidar consultas e historiales (T7), mejorar cierre de préstamos y reglas operativas (T8), optimizar e integrar los procesos para preparar el Examen 3. Las fechas 18/11/2026, 25/11/2026 y 02/12/2026 son referencias comunicadas por el equipo, no constancias de presentación. [Aportes por entrega](../academic-progress.md).
+
+## Retrospectiva académica
+
+T7 registró consultas e historiales de préstamos, reservas, sanciones y términos; T8, diagnóstico y mejoras de cierre, sanciones automáticas, recompensas y restricciones. En la preparación de E3 se registran optimización backend y planificación automática de vencimientos con Min Heap, integración de reglas y políticas, herramientas de reconstrucción e inicialización, datos iniciales y revisiones visuales y funcionales atribuidas a sus respectivos autores. La revisión no implica implementación por quienes revisaron ni pruebas específicas. El [registro de cambios](../../../CHANGELOG.md) identifica `v0.2.7` como integración local no publicada; no acredita publicación académica ni ejecución de reconstrucción, inicialización o conexiones en esta tarea.
+
+## Plan original (histórico; redistribuido, no vigente como calendario)
+
+El antiguo plan técnico de primer flujo funcional se conserva a continuación como antecedente de alcance y criterios; su trabajo efectivo se concentró en Fase 2. Los contenidos de reglas, confianza, términos, préstamos planificados, control de permisos y seguimiento del Showcase que el plan técnico anterior difería se integran como objetivos de consolidación de Fase 3, con estado individual sujeto a evidencia; las decisiones sin aprobar no se consideran resueltas. Los prefijos y ramas siguientes son ejemplos históricos y no un registro de commits.
+
+### Objetivo técnico original
 
 Partir del Inventario ya operativo en el backend y de los prototipos del Sprint 1 para integrar un flujo completo: un usuario se autentica, consulta recursos, crea un préstamo persistido y registra su devolución.
 
@@ -28,14 +40,14 @@ A partir de este sprint se evita una división estrictamente por tecnología. Ca
 
 ## Fuera de alcance
 
-- Préstamos planificados y validación de superposición de intervalos: Sprint 3.
-- Perfil de confianza, niveles, sanciones y apelaciones: Sprint 3.
-- Reglas versionadas, incumplimientos y términos: Sprint 3.
-- Identificación de préstamos vencidos (RF-25): Sprint 3.
-- Restricciones de préstamo por tipo de usuario o nivel de confianza: Sprint 3.
+- Préstamos planificados y validación de superposición de intervalos: diferidos a la consolidación de Fase 3.
+- Perfil de confianza, niveles, sanciones y apelaciones: diferidos a la consolidación de Fase 3.
+- Reglas versionadas, incumplimientos y términos: diferidos a la consolidación de Fase 3.
+- Identificación de préstamos vencidos (RF-25): diferida a la consolidación de Fase 3.
+- Restricciones de préstamo por tipo de usuario o nivel de confianza: diferidas a la consolidación de Fase 3.
 - Cualquier valor todavía pendiente del modelo de confianza.
 
-En este sprint, la habilitación del usuario para prestar se resuelve con lo que ya está definido: solicitud aprobada y vinculación vigente. La habilitación no incorpora todavía confianza ni sanciones; esa composición llega en el Sprint 3 y se documentará como un cambio de la regla, no como una regla nueva.
+En el plan técnico original, la habilitación se limitaba a solicitud aprobada y vinculación vigente; confianza y sanciones se diferían. No representa la regla actual: esta depende de sus fuentes de dominio.
 
 ## Entregables
 
@@ -119,10 +131,10 @@ En paralelo, la segunda etapa de Project Showcase prevé `/project/api`, `/proje
 - Registrar observaciones sobre el estado de un ejemplar (`INV-11`, RF-14, RF-22).
 - Decidir el mecanismo de credenciales y autenticación (`AUTH-01`) e implementar el endpoint correspondiente (`AUTH-02`).
 - Consolidar los contratos de la API y sustituir los mocks del Sprint 1.
-- Revisar la trazabilidad de RF-17 y RF-19 ante préstamos planificados (`DOC-08`), antes de que el Sprint 3 implemente la validación de superposición.
+- Revisar la trazabilidad de RF-17 y RF-19 ante préstamos planificados (`DOC-08`) antes de validar superposiciones (plan original).
 - Mantener actualizado este archivo durante el sprint (`PLAN-05`).
 
-**Modelo de préstamo utilizado:** `usuarioId`, `ejemplarId`, `fechaInicio`, `fechaFin`, estado. Los estados son `PLANIFICADO`, `ACTIVO` y `FINALIZADO`. El Sprint 2 implementa el ciclo `ACTIVO` → `FINALIZADO`; `PLANIFICADO` forma parte del modelo desde ahora, pero su flujo se completa en el Sprint 3.
+**Modelo previsto originalmente:** `usuarioId`, `ejemplarId`, `fechaInicio`, `fechaFin`, estado. Los estados previstos eran `PLANIFICADO`, `ACTIVO` y `FINALIZADO`; el flujo planificado se limitaba a `ACTIVO` → `FINALIZADO` y difería `PLANIFICADO` para la consolidación posterior.
 
 **Tareas — Project Showcase (paralelas al flujo funcional):**
 
@@ -162,7 +174,7 @@ En paralelo, la segunda etapa de Project Showcase prevé `/project/api`, `/proje
 - Mantener las vistas globales y la consistencia con Figma y el sistema visual.
 - Adaptar la autenticación a dispositivos móviles.
 
-La protección de rutas en el frontend es visual: no sustituye la restricción de permisos del backend (RNF-05), que corresponde a `AUTH-06` en el Sprint 3.
+La protección visual de rutas no sustituye la restricción de permisos del backend (RNF-05); `AUTH-06` se trasladó a la consolidación de Fase 3.
 
 **Commits esperados:**
 

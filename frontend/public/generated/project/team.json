@@ -234,6 +234,79 @@
           "Validación del contenido y tamaño de imágenes, permisos de acceso y consistencia entre metadatos y archivos almacenados."
         ]
       }
+    },
+    {
+      "id": "task-07",
+      "title": "Tarea 07",
+      "kind": "task",
+      "date": "18/11/2026 (referencia)",
+      "status": "recorded",
+      "outcome": "Consolidación de consultas e historiales de préstamos, reservas, sanciones y términos.",
+      "progress": {
+        "JC": [
+          "Consolidación de consultas e historiales de préstamos, reservas, sanciones y términos."
+        ],
+        "MA": [
+          "Revisión de la presentación visual de reportes y consultas."
+        ],
+        "LA": [
+          "Revisión funcional de historiales, filtros y consultas del usuario."
+        ],
+        "RR": [
+          "Apoyo en persistencia y datos."
+        ]
+      }
+    },
+    {
+      "id": "task-08",
+      "title": "Tarea 08",
+      "kind": "task",
+      "date": "25/11/2026 (referencia)",
+      "status": "recorded",
+      "outcome": "Mejoras en cierre de préstamos, sanciones automáticas, recompensas y restricciones.",
+      "progress": {
+        "JC": [
+          "Diagnóstico e implementación de mejoras en cierre de préstamos, sanciones automáticas, recompensas y restricciones."
+        ],
+        "MA": [
+          "Revisión visual y oportunidades de mejora."
+        ],
+        "LA": [
+          "Revisión funcional de recorridos principales e inconsistencias."
+        ],
+        "RR": [
+          "Apoyo sobre información persistida."
+        ]
+      }
+    },
+    {
+      "id": "exam-03",
+      "title": "Examen 3",
+      "kind": "exam",
+      "date": "02/12/2026 (referencia)",
+      "status": "in_progress",
+      "outcome": "Consolidación, optimización y culminación técnica para preparar el Examen 3; presentación y aprobación no confirmadas.",
+      "progress": {
+        "JC": [
+          "Optimización del backend y planificación automática de vencimientos con Min Heap.",
+          "Consolidación de reglas, políticas, sanciones y confianza; desarrollo e integración final.",
+          "Correcciones de interfaz y herramientas de reconstrucción e inicialización.",
+          "Coordinación técnica, Showcase y documentación final."
+        ],
+        "MA": [
+          "Revisión web de consistencia visual, navegación y experiencia.",
+          "Identificación de ajustes."
+        ],
+        "LA": [
+          "Revisión funcional y comprobación general de recorridos principales.",
+          "Identificación de errores e inconsistencias."
+        ],
+        "RR": [
+          "Actualización de la base de datos con nueva información.",
+          "Preparación de usuarios, cuentas y recursos institucionales.",
+          "Consolidación de datos iniciales para la presentación."
+        ]
+      }
     }
   ]
 }

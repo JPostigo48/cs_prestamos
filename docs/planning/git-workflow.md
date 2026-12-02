@@ -95,12 +95,13 @@ v0.1.0 test: agrega pruebas de disponibilidad
 
 ## Versión objetivo por sprint
 
+La tabla siguiente conserva los **objetivos de la planificación técnica original** y su convención de commits. El cierre académico agrupa las once entregas en tres sprints distintos; no implica que cada commit corresponda a una entrega ni que se hayan creado tags.
+
 | Sprint | Versión objetivo | Prefijo obligatorio en commits |
 | --- | --- | --- |
 | 0 — Planificación y arquitectura | `v0.0.1` | `v0.0.1` |
 | 1 — Base técnica | `v0.1.0` | `v0.1.0` |
 | 2 — Primer flujo funcional | `v0.2.0` | `v0.2.0` |
-| 3 — Reglas de dominio y consolidación | `v0.3.0` | `v0.3.0` |
 
 ## Relación entre sprint, commits y tag
 
@@ -170,7 +171,7 @@ v0.1.1 fix: corrige validación de disponibilidad
 
 La corrección estable puede producir su propio tag: `v0.1.1`.
 
-- **MINOR** (`v0.1.0`, `v0.2.0`, `v0.3.0`): avance funcional previsto de cada sprint.
+- **MINOR** (`v0.1.0`, `v0.2.0`): avance funcional previsto en el plan técnico original.
 - **PATCH** (`v0.1.1`, …): correcciones posteriores a una versión ya cerrada.
 - **MAJOR** (`v1.0.0`): primera versión considerada completa y estable. Todavía no planificada.
 

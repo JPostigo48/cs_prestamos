@@ -29,11 +29,11 @@
   "sprints": [
     {
       "sprint": 0,
-      "name": "Planificación y arquitectura",
-      "status": "in_progress",
+      "name": "Fase 1 — análisis, diseño y base tecnológica",
+      "status": "completed",
       "version": "v0.0.1",
       "objective": "Establecer entre todos una base común antes de implementar: requisitos, modelo de dominio, arquitectura, forma de trabajo con Git y planificación de tareas para los sprints siguientes.",
-      "result": "Documentación y planificación avanzadas con aportes de todo el equipo. Pendiente registrar revisión, Pull Request e integración antes de marcar el sprint como completed.",
+      "result": "Antecedentes académicos de T1–T3 y E1 documentados; la revisión, el Pull Request, la integración formal y el tag del plan técnico original no están acreditados. El estado completed del front matter describe únicamente el período académico registrado.",
       "members": [
         {
           "name": "Juan Carlos Postigo Cabana",
@@ -61,10 +61,10 @@
     },
     {
       "sprint": 1,
-      "name": "Base técnica y prototipos",
-      "status": "in_progress",
+      "name": "Fase 2 — desarrollo e integración",
+      "status": "completed",
       "version": "v0.1.0",
-      "objective": "Consolidar la base de datos, el backend modular y los prototipos visuales y de interfaz que permitirán integrar el primer flujo funcional en el Sprint 2.",
+      "objective": "El objetivo original era consolidar la base de datos, el backend modular y los prototipos visuales para integrar el flujo funcional en una etapa técnica posterior. Esta descripción no limita el alcance realmente logrado en Fase 2.",
       "result": "Avances registrados: Ronald preparó PostgreSQL/Prisma, migración, seeds y endpoints de Inventario; Juan Carlos llevó la planificación y preparó la estructura y los contratos del backend con apoyo de Ronald. Mauricio completó una maquetación Figma casi final para web y móvil por rol con ayuda de Luis; el diseño ya está enlazado, pero sigue pendiente su revisión final. La base Vue 3 + TypeScript está integrada y el login permanece como prototipo visual, sin autenticación real. Faltan las vistas funcionales de Inventario, los casos de uso de los demás módulos y el cierre formal del sprint. El sprint permanece in_progress.",
       "members": [
         {
@@ -102,10 +102,10 @@
     },
     {
       "sprint": 2,
-      "name": "Primer flujo funcional",
-      "status": "planned",
+      "name": "Fase 3 — consolidación, optimización y culminación",
+      "status": "in_progress",
       "version": "v0.2.0",
-      "objective": "Partir del Inventario ya operativo en el backend y de los prototipos del Sprint 1 para integrar un flujo completo: un usuario se autentica, consulta recursos, crea un préstamo persistido y registra su devolución.",
+      "objective": "Consolidar consultas e historiales (T7), mejorar cierre de préstamos y reglas operativas (T8), optimizar e integrar los procesos para preparar el Examen 3. Las fechas 18/11/2026, 25/11/2026 y 02/12/2026 son referencias comunicadas por el equipo, no constancias de presentación. Aportes por entrega.",
       "result": "",
       "members": [
         {
@@ -140,46 +140,6 @@
         "PLAN-02"
       ],
       "source": "docs/planning/sprints/sprint-02.md"
-    },
-    {
-      "sprint": 3,
-      "name": "Reglas de dominio y consolidación",
-      "status": "planned",
-      "version": "v0.3.0",
-      "objective": "Incorporar las reglas que distinguen al sistema de un CRUD de préstamos y consolidar el primer flujo funcional completo: préstamos planificados con intervalos no superpuestos, confianza, sanciones, reglas versionadas, incumplimientos con penalización histórica y versiones de términos aceptadas por el usuario.",
-      "result": "",
-      "members": [
-        {
-          "name": "Juan Carlos Postigo Cabana",
-          "responsibility": "Planificación, backend de reglas, confianza, validación temporal y Project Showcase",
-          "branch": "feat/loan-overlap-validation, feat/trust-sanctions, feat/rule-versioning, feat/terms-versioning; feat/project-showcase para el módulo documental"
-        },
-        {
-          "name": "Ronald Reynaldo Valdez Agüero",
-          "responsibility": "Persistencia de reglas, confianza e integridad histórica",
-          "branch": "feat/rules-trust-persistence"
-        },
-        {
-          "name": "Mauricio Alejandro Farfán Huayta",
-          "responsibility": "Interfaz general de reglas y administración",
-          "branch": "feat/rules-admin-ui"
-        },
-        {
-          "name": "Luis Antonio Chipana Chura",
-          "responsibility": "Interfaz de confianza y sanciones",
-          "branch": "feat/trust-sanctions-ui"
-        }
-      ],
-      "planIds": [
-        "PLAN-05",
-        "PLAN-16",
-        "PLAN-03",
-        "PLAN-19",
-        "PLAN-17",
-        "PLAN-18",
-        "PLAN-20"
-      ],
-      "source": "docs/planning/sprints/sprint-03.md"
     }
   ]
 }

@@ -1,14 +1,20 @@
 ---
 sprint: 0
-name: Planificación y arquitectura
-status: in_progress
+name: Fase 1 — análisis, diseño y base tecnológica
+status: completed
 version: v0.0.1
 commit_prefix: v0.0.1
 ---
 
-# Sprint 0 — Planificación y arquitectura
+# Sprint 0 — Fase 1: análisis, diseño y base tecnológica
 
-Sprint 0 no es un sprint de desarrollo. No produce código ejecutable. Existe porque el trabajo de análisis, modelado y planificación realizado antes de implementar es real, está versionado en el repositorio y condiciona todo lo que sigue.
+## Retrospectiva académica
+
+Tareas 1 (09/09/2026), 2 (16/09/2026), 3 (24/09/2026) y Examen 1 (30/09/2026). Se documentaron alcance y requisitos, contextos y modelo de dominio; T3 incorporó preparación de backend, base de datos, inventario inicial y prototipos. El examen consolidó requisitos, dominio y arquitectura por capas. Los aportes individuales constan sin redistribución en [avances académicos](../academic-progress.md). `completed` señala que existen antecedentes documentados de estas cuatro entregas, no que se haya verificado el cierre formal, un tag o una publicación.
+
+## Plan original (histórico)
+
+El plan original separaba el análisis de la implementación y no asignaba código ejecutable a este sprint. La agrupación académica vigente sí incluye la base tecnológica de T3; el texto restante de esta sección conserva el alcance técnico inicialmente previsto, no su estado al cierre.
 
 ## Objetivo
 
@@ -24,7 +30,7 @@ Responsable de consolidar la planificación y la documentación: **Juan Carlos P
 - UML conceptual y vistas DDD en Structurizr.
 - Arquitectura modular por capas del backend y definición de módulos.
 - Estrategia de ramas, convención de commits y versionado.
-- Backlog inicial y planificación de los sprints 1 a 3.
+- Backlog inicial y planificación técnica posterior (clasificación histórica).
 - Criterios de Definition of Done.
 
 ## Fuera de alcance
@@ -50,7 +56,7 @@ Responsable de consolidar la planificación y la documentación: **Juan Carlos P
 | Estrategia Git y de versionado | [`docs/planning/git-workflow.md`](../git-workflow.md) | Terminado |
 | Roadmap | [`docs/planning/roadmap.md`](../roadmap.md) | Terminado |
 | Backlog inicial | [`docs/planning/backlog.md`](../backlog.md) | Terminado |
-| Planificación de sprints 1 a 3 | [`docs/planning/sprints/`](.) | Terminado |
+| Planificación técnica posterior (histórica) | [`docs/planning/sprints/`](.) | Documentada; redistribuida en tres sprints académicos |
 | Definition of Done | [`docs/planning/git-workflow.md`](../git-workflow.md#definition-of-done) | Terminado |
 
 ## Versión objetivo
@@ -82,7 +88,7 @@ Responsable de consolidar la planificación y la documentación: **Juan Carlos P
 - Definir contextos delimitados y vistas internas en Structurizr (`DOC-04`).
 - Documentar la arquitectura modular por capas del backend (`DOC-05`).
 - Definir la estrategia de ramas, commits y versionado (`ARCH-01`).
-- Crear el roadmap, el backlog inicial y la planificación de los sprints 1 a 3.
+- Crear el roadmap, el backlog inicial y la planificación técnica posterior (plan original).
 - Registrar las decisiones que siguen pendientes, sin presentarlas como cerradas.
 
 **Commits esperados:**
@@ -112,7 +118,7 @@ Módulos considerados a partir de la documentación vigente. Los nombres entre p
 
 ## Dependencias
 
-Sprint 0 no depende de ningún otro sprint. Los sprints 1, 2 y 3 dependen de sus entregables:
+Sprint 0 no depende de ningún otro sprint. Los sprints siguientes dependen de sus entregables:
 
 El equipo avanzó tareas técnicas y visuales del Sprint 1 mientras se terminaba la documentación. Esta superposición cronológica no cambia el alcance de cada sprint: el Sprint 0 registra planificación; el Sprint 1 registra esos artefactos y prototipos.
 
@@ -128,7 +134,7 @@ El equipo avanzó tareas técnicas y visuales del Sprint 1 mientras se terminaba
 - La arquitectura modular por capas permite repartir trabajo por módulo sin ambigüedad sobre quién toca qué.
 - La estrategia de ramas, commits y versionado está documentada y es aplicable desde el primer commit del Sprint 1.
 - El backlog cubre los requisitos vigentes con identificadores estables.
-- Los sprints 1 a 3 tienen objetivo, alcance, responsables, ramas, dependencias y criterios de aceptación.
+- Los sprints posteriores tienen objetivo, alcance, responsables, ramas, dependencias y criterios de aceptación (criterio original).
 - Las decisiones pendientes figuran como pendientes y no se presentan como definitivas.
 
 ## Definition of Done
@@ -158,8 +164,8 @@ Estas decisiones quedan abiertas al cerrar el sprint. Ningún sprint posterior d
 | Límite de préstamos activos simultáneos para estudiantes | [RF-27](../../requirements/functional.md#gestión-de-préstamos) |
 | Procedimiento de verificación de la vinculación con la EPCC | [UML](../../architecture/uml/README.md#decisiones-deliberadamente-pendientes) |
 | Credenciales y proveedor de autenticación | [UML](../../architecture/uml/README.md#decisiones-deliberadamente-pendientes) |
-| Representación y ejecución de la consecuencia de una regla | [Términos y condiciones](../../requirements/terms-and-conditions.md#gestión-y-vigencia) |
-| Composición de una versión de términos | [Términos y condiciones](../../requirements/terms-and-conditions.md#historial-e-incumplimientos) |
+| Representación y ejecución de la consecuencia de una regla | [Contrato técnico actual](../../requirements/business-rules.md#incumplimientos-confianza-y-auditoría) |
+| Composición de una versión de términos | [Contrato técnico actual](../../requirements/business-rules.md#apelaciones-y-aceptación) |
 | Límite DDD de Reglas y Términos | [UML](../../architecture/uml/README.md#límites-y-agregados) |
 | Estrategia transaccional y esquema de base de datos | [UML](../../architecture/uml/README.md#decisiones-deliberadamente-pendientes) |
 
@@ -185,7 +191,7 @@ Pendiente.
 
 ## Resultado del sprint
 
-Documentación y planificación avanzadas con aportes de todo el equipo. Pendiente registrar revisión, Pull Request e integración antes de marcar el sprint como `completed`.
+Antecedentes académicos de T1–T3 y E1 documentados; la revisión, el Pull Request, la integración formal y el tag del plan técnico original no están acreditados. El estado `completed` del front matter describe únicamente el período académico registrado.
 
 ## Versión resultante
 

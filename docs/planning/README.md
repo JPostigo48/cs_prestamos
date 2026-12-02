@@ -7,9 +7,9 @@ owner: Juan Carlos Postigo Cabana
 
 # Planificación del proyecto
 
-Esta carpeta es la fuente de verdad de la planificación del sistema de gestión de préstamos universitarios: roadmap, backlog, estrategia de ramas y versiones, y el detalle de cada sprint. No documenta arquitectura ni requisitos; cuando hace falta ese detalle se enlaza [`docs/requirements/`](../requirements/README.md) o [`docs/architecture/`](../architecture/uml/README.md).
+Esta carpeta es la fuente de verdad de la planificación del sistema de gestión de préstamos universitarios: roadmap, backlog, estrategia de ramas y versiones, y el detalle de cada sprint. No documenta arquitectura ni requisitos; cuando hace falta ese detalle se enlaza [`docs/requirements/`](../requirements/README.md) o [`docs/architecture/`](../architecture/uml/README.md). El cierre académico agrupa las entregas en tres sprints; no se reinterpreta la convención Git histórica como un commit por entrega.
 
-El contenido es Markdown versionado en el repositorio. Está escrito con encabezados predecibles, tablas simples y front matter consistente para servir como fuente del **Project Showcase**, una línea de trabajo frontend paralela a los Sprints 1 a 3. Las vistas existentes se distinguen de las tareas todavía pendientes.
+El contenido es Markdown versionado en el repositorio. Está escrito con encabezados predecibles, tablas simples y front matter consistente para servir como fuente del **Project Showcase**, una línea de trabajo frontend paralela a los Sprints 0 a 2. Las vistas existentes se distinguen de las tareas todavía pendientes.
 
 ## Organización
 
@@ -18,10 +18,10 @@ El contenido es Markdown versionado en el repositorio. Está escrito con encabez
 | [Roadmap](roadmap.md) | Progresión de sprints, línea paralela Project Showcase y funcionalidades futuras identificadas. |
 | [Backlog](backlog.md) | Elementos de trabajo con identificador estable, módulo, responsable, prioridad, sprint, versión y estado. |
 | [Flujo de trabajo con Git](git-workflow.md) | Ramas permanentes y temporales, convención de commits con prefijo de versión, Pull Requests, tags y control de conflictos. |
-| [Sprint 0](sprints/sprint-00.md) | Planificación y arquitectura. `v0.0.1` |
-| [Sprint 1](sprints/sprint-01.md) | Base técnica y prototipos. `v0.1.0` |
-| [Sprint 2](sprints/sprint-02.md) | Primer flujo funcional. `v0.2.0` |
-| [Sprint 3](sprints/sprint-03.md) | Reglas de dominio y consolidación. `v0.3.0` |
+| [Sprint 0](sprints/sprint-00.md) | Fase 1: T1–T3 y E1; análisis, diseño y base tecnológica. |
+| [Sprint 1](sprints/sprint-01.md) | Fase 2: T4–T6 y E2; desarrollo e integración. |
+| [Sprint 2](sprints/sprint-02.md) | Fase 3: T7–T8 y E3; consolidación, optimización y culminación. |
+| [Avances académicos](academic-progress.md) | Cronología de once entregas y aportes individuales, con fechas de referencia identificadas. |
 
 ## Equipo y responsabilidades principales
 
@@ -34,7 +34,7 @@ El contenido es Markdown versionado en el repositorio. Está escrito con encabez
 
 Cada responsable frontend implementa el comportamiento responsive de lo que desarrolla. El trabajo no se divide en «escritorio» y «responsive»: se divide por módulos. El detalle de esta separación y de la coordinación sobre archivos globales está en [control de conflictos](git-workflow.md#control-de-conflictos).
 
-Los sprints técnicos conservan su planificación histórica. La vista Equipo usa la [cronología académica](academic-progress.md), independiente de esos sprints: seis tareas y dos exámenes, con reparto aproximado cuando no hay autoría precisa. Esa fuente genera la tabla del Showcase sin duplicar contenido en los componentes.
+Los sprints distinguen el plan técnico original de la retrospectiva académica. La vista Equipo usa la [cronología académica](academic-progress.md): ocho tareas y tres exámenes; las atribuciones de las fases 1 y 2 se conservan literalmente y los aportes de Fase 3 proceden de la información del equipo para este cierre.
 
 Project Showcase es una sección de documentación del proyecto, no un módulo del negocio. Juan Carlos se encarga de su visualización frontend sin asumir el frontend funcional de préstamos asignado a Mauricio y Luis. `docs/project-planning` agrupa la planificación y sus ajustes de visualización. Las rutas y entregas por sprint están en el [roadmap](roadmap.md).
 
@@ -42,12 +42,11 @@ Project Showcase es una sección de documentación del proyecto, no un módulo d
 
 | Sprint | Nombre | Estado | Versión objetivo |
 | --- | --- | --- | --- |
-| 0 | Planificación y arquitectura | En curso | `v0.0.1` |
-| 1 | Base técnica y prototipos | En curso | `v0.1.0` |
-| 2 | Primer flujo funcional | Planificado | `v0.2.0` |
-| 3 | Reglas de dominio y consolidación | Planificado | `v0.3.0` |
+| 0 | Fase 1 — análisis, diseño y base tecnológica | Antecedentes documentados; cierre formal no acreditado | `v0.0.1` (objetivo histórico) |
+| 1 | Fase 2 — desarrollo e integración | Antecedentes documentados; presentación E2 no confirmada | `v0.1.0` (objetivo histórico) |
+| 2 | Fase 3 — consolidación y culminación | Preparación E3; presentación no confirmada | `v0.2.7` (integración local, no publicación) |
 
-Sprint 0 no es un sprint de desarrollo: recoge el análisis y la planificación previos a la implementación. Se mantiene como sprint porque ese trabajo existe, tiene entregables verificables en el repositorio y condiciona los sprints siguientes.
+Sprint 0 incluye también la base tecnológica de T3, aunque el plan inicial la separaba del análisis. Los prefijos de versiones históricas describen el plan original, no necesariamente las entregas académicas ni versiones publicadas.
 
 ## Convenciones de estos documentos
 

@@ -1,16 +1,22 @@
 ---
 sprint: 1
-name: Base técnica y prototipos
-status: in_progress
+name: Fase 2 — desarrollo e integración
+status: completed
 version: v0.1.0
 commit_prefix: v0.1.0
 ---
 
-# Sprint 1 — Base técnica y prototipos
+# Sprint 1 — Fase 2: desarrollo e integración
+
+## Retrospectiva académica
+
+Tareas 4 (07/10/2026), 5 (21/10/2026), 6 (29/10/2026) y Examen 2 (05/11/2026). El trabajo avanzó desde contrato API, Showcase e inventario hacia cinco módulos backend, maqueta interactiva y conexión de interfaces de usuario, operador y administrador con procesos reales. Al final de esta fase ya existía la mayoría de funcionalidades; el documento académico de E2 registra avances individuales y estado `in_progress` en su corte original, no una constancia de presentación. [Aportes íntegros por entrega](../academic-progress.md). `completed` designa el período documentado, sin certificar publicación ni cierre Git.
+
+## Plan original (histórico)
 
 ## Objetivo
 
-Consolidar la base de datos, el backend modular y los prototipos visuales y de interfaz que permitirán integrar el primer flujo funcional en el Sprint 2.
+El objetivo original era consolidar la base de datos, el backend modular y los prototipos visuales para integrar el flujo funcional en una etapa técnica posterior. Esta descripción no limita el alcance realmente logrado en Fase 2.
 
 Este sprint **no** busca completar la lógica del sistema. Busca que cada integrante pueda trabajar en paralelo sobre su área con una base técnica común.
 

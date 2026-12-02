@@ -101,12 +101,12 @@
   },
   {
     "id": "PLAN-03",
-    "description": "Mostrar ramas, commits, Pull Requests y tags por sprint: vista Git inicial en Sprint 1 e historial documentado en Sprint 3",
+    "description": "Mostrar vista Git inicial e historial documentado únicamente cuando exista evidencia",
     "module": "Project Showcase",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "1, 3",
-    "version": "v0.1.0, v0.3.0",
+    "sprint": "1, 2",
+    "version": "v0.1.0, v0.2.7",
     "status": "En curso"
   },
   {
@@ -125,8 +125,8 @@
     "module": "Planning",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "1, 2, 3",
-    "version": "v0.1.0, v0.2.0, v0.3.0",
+    "sprint": "0, 1, 2",
+    "version": "v0.0.1, v0.1.0, v0.2.7",
     "status": "En curso"
   },
   {
@@ -235,8 +235,8 @@
     "module": "Project Showcase",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Media",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -245,8 +245,8 @@
     "module": "Project Showcase",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Media",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Terminado"
   },
   {
@@ -255,8 +255,8 @@
     "module": "Project Showcase",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Baja",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Terminado"
   },
   {
@@ -265,8 +265,8 @@
     "module": "Project Showcase",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Media",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -275,8 +275,8 @@
     "module": "Project Showcase",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Media",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -455,8 +455,8 @@
     "module": "Autenticación",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -755,8 +755,8 @@
     "module": "Préstamos",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -765,8 +765,8 @@
     "module": "Préstamos",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -775,8 +775,8 @@
     "module": "Préstamos",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -785,8 +785,8 @@
     "module": "Préstamos",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Media",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -805,8 +805,8 @@
     "module": "Confianza",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -815,8 +815,8 @@
     "module": "Confianza",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -825,8 +825,8 @@
     "module": "Confianza",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -835,8 +835,8 @@
     "module": "Confianza",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -845,8 +845,8 @@
     "module": "Confianza",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -855,8 +855,8 @@
     "module": "Persistencia",
     "owner": "Ronald Reynaldo Valdez Agüero",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -865,8 +865,8 @@
     "module": "Frontend",
     "owner": "Luis Antonio Chipana Chura",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -905,8 +905,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -915,8 +915,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -925,8 +925,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -935,8 +935,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -945,8 +945,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -955,8 +955,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -965,8 +965,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -975,8 +975,8 @@
     "module": "Persistencia",
     "owner": "Ronald Reynaldo Valdez Agüero",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -985,8 +985,8 @@
     "module": "Frontend",
     "owner": "Mauricio Alejandro Farfán Huayta",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -995,8 +995,8 @@
     "module": "Reglas",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Media",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -1015,8 +1015,8 @@
     "module": "Términos",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -1025,8 +1025,8 @@
     "module": "Términos",
     "owner": "Juan Carlos Postigo Cabana",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -1035,8 +1035,8 @@
     "module": "Persistencia",
     "owner": "Ronald Reynaldo Valdez Agüero",
     "priority": "Alta",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {
@@ -1045,8 +1045,8 @@
     "module": "Frontend",
     "owner": "Mauricio Alejandro Farfán Huayta",
     "priority": "Media",
-    "sprint": "3",
-    "version": "v0.3.0",
+    "sprint": "2",
+    "version": "v0.2.7",
     "status": "Pendiente"
   },
   {

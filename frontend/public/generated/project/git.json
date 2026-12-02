@@ -56,11 +56,6 @@
       "sprint": "2 — Primer flujo funcional",
       "version": "v0.2.0",
       "prefix": "v0.2.0"
-    },
-    {
-      "sprint": "3 — Reglas de dominio y consolidación",
-      "version": "v0.3.0",
-      "prefix": "v0.3.0"
     }
   ],
   "source": "docs/planning/git-workflow.md"
